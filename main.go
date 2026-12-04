@@ -26,6 +26,7 @@ type Page struct {
 func main() {
 	cliMode := flag.Bool("cli", false, "использовать интерфейс командной строки")
 	address := flag.String("addr", "127.0.0.1:8080", "адрес веб-сервера")
+	exportData := flag.String("export-data", "", "сохранить расписание в JSON вместо запуска сервера")
 	flag.Parse()
 
 	pagePath := "hkrafiky-krukhu-poizdiv-u-budni-dni/"
@@ -39,6 +40,14 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Ошибка получения расписания:", err)
 		os.Exit(1)
+	}
+	if *exportData != "" {
+		if err := exportScheduleData(*exportData, lines); err != nil {
+			fmt.Fprintln(os.Stderr, "Ошибка сохранения расписания:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Расписание сохранено:", *exportData)
+		return
 	}
 	if *cliMode {
 		if err := runPlanner(lines, os.Stdin, os.Stdout); err != nil {

@@ -15,25 +15,25 @@ const (
 )
 
 type Departure struct {
-	Minute    int
-	LastTrain bool
+	Minute    int  `json:"minute"`
+	LastTrain bool `json:"lastTrain"`
 }
 
 type Schedule struct {
-	Direction  string
-	Departures []Departure
+	Direction  string      `json:"direction"`
+	Departures []Departure `json:"departures"`
 }
 
 type Station struct {
-	Title        string
-	PagePath     string
-	Schedules    []Schedule
-	TransferPath []string
+	Title        string     `json:"title"`
+	PagePath     string     `json:"pagePath"`
+	Schedules    []Schedule `json:"schedules"`
+	TransferPath []string   `json:"transferPath"`
 }
 
 type Line struct {
-	Title    string
-	Stations []Station
+	Title    string    `json:"title"`
+	Stations []Station `json:"stations"`
 }
 
 type TravelMode int

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Планировщик маршрутов Харьковского метро по расписанию поездов.">
+  <title>Маршрут Харьковского метро</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Маршрут Харьковского метро</h1>
+    <p class="intro">Выберите станции и время поездки — сервис построит маршрут с учётом расписания и пересадок.</p>
+
+    <section class="card">
+      <form id="routeForm">
+        <div class="grid">
+          <div class="field">
+            <label for="startBranch">Ветка отправления</label>
+            <select id="startBranch" required disabled></select>
+          </div>
+          <div class="field">
+            <label for="startStation">Станция отправления</label>
+            <select id="startStation" required disabled></select>
+          </div>
+          <div class="field">
+            <label for="destinationBranch">Ветка назначения</label>
+            <select id="destinationBranch" required disabled></select>
+          </div>
+          <div class="field">
+            <label for="destinationStation">Станция назначения</label>
+            <select id="destinationStation" required disabled></select>
+          </div>
+        </div>
+
+        <div class="mode">
+          <label><input type="radio" name="mode" value="depart" checked> Выехать не раньше указанного времени</label>
+          <label><input type="radio" name="mode" value="arrive"> Приехать к указанному времени</label>
+        </div>
+
+        <div class="time-grid">
+          <div class="field">
+            <label for="time">Время</label>
+            <input id="time" type="time" required>
+          </div>
+          <div class="field" id="advanceField" hidden>
+            <label for="advanceMinutes">Приехать заранее (минут)</label>
+            <input id="advanceMinutes" type="number" min="0" max="360" value="0">
+          </div>
+        </div>
+        <p class="note">При выборе прибытия к указанному времени запас вычитается из целевого времени. Например, к 18:00 с запасом 10 минут — значит приехать не позже 17:50.</p>
+        <button id="submitButton" type="submit" disabled>Построить маршрут</button>
+      </form>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite">Загружаем расписание…</p>
+    <section id="result" class="card" aria-live="polite" hidden></section>
+    <p class="note footer-note">Расписание загружается из опубликованных данных. Время между соседними станциями расчётное: заложено 2 минуты на перегон и 5 минут на пересадку; стоянки не учитываются.</p>
+  </main>
+</body>
+</html>

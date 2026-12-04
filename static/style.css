@@ -1,0 +1,80 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #172033;
+  background: #f1f4f8;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; padding: 32px 16px; }
+main { max-width: 860px; margin: 0 auto; }
+h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.3rem); }
+.intro, .note { color: #596579; line-height: 1.5; }
+
+.card {
+  margin-top: 20px;
+  padding: 24px;
+  background: #fff;
+  border: 1px solid #dfe5ee;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(27, 44, 75, .06);
+}
+
+.grid, .time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.field { min-width: 0; }
+label { display: block; margin-bottom: 7px; font-weight: 650; }
+
+select, input[type="time"], input[type="number"] {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid #c8d1df;
+  border-radius: 9px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+select:disabled, button:disabled { cursor: not-allowed; opacity: .65; }
+.mode { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 20px 0; }
+.mode label { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
+.mode input { accent-color: #1457c5; }
+
+button {
+  min-height: 46px;
+  margin-top: 20px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 9px;
+  background: #1457c5;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+button:hover:not(:disabled) { background: #0e469f; }
+
+.status { color: #596579; }
+.status.error { padding: 12px 14px; border: 1px solid #f1c1bc; border-radius: 9px; background: #fff0ef; color: #8c241b; }
+.summary { padding: 14px 16px; border-radius: 10px; background: #eef5ff; line-height: 1.55; }
+.summary p { margin: 4px 0; }
+table { width: 100%; margin-top: 16px; border-collapse: collapse; }
+th, td { padding: 11px 8px; border-bottom: 1px solid #e5e9f0; text-align: left; vertical-align: top; }
+th { color: #586477; font-size: .9rem; }
+td:first-child { font-weight: 600; }
+.transfer { margin: 12px 0; padding: 8px 12px; border-left: 3px solid #e1a100; }
+.warning { color: #795300; }
+.footer-note { margin-top: 24px; }
+
+@media (max-width: 620px) {
+  body { padding: 20px 10px; }
+  .card { padding: 17px; }
+  .grid, .time-grid { grid-template-columns: 1fr; gap: 14px; }
+  th, td { padding: 9px 5px; font-size: .92rem; }
+}
