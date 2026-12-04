@@ -128,6 +128,10 @@
           <label for="transferMinutes">Мой запас на пересадку (минут)</label>
           <input id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="{{.Form.TransferMinutes}}" required>
         </div>
+        <div id="arrivalBufferField" class="field" {{if ne .Form.Mode "arrive"}}hidden{{end}}>
+          <label for="advanceMinutes">Приехать заранее (минут до указанного времени)</label>
+          <input id="advanceMinutes" name="advanceMinutes" type="number" min="0" max="360" value="{{.Form.AdvanceMinutes}}" required>
+        </div>
       </div>
       <p class="note">Расчёт ориентировочный: в среднем 2,5 минуты на перегон и указанное время на пересадку. <a href="https://v-airport.com/route-ukraina/distance-time-metro-kharkov.html" target="_blank" rel="noopener noreferrer">Источник среднего времени</a>.</p>
       <button type="submit">Построить маршрут</button>
@@ -142,7 +146,7 @@
     <div class="summary">
       <p>Путь по схеме: минимальное число пересадок, затем минимальное число станций.</p>
       {{if eq .Plan.Mode "arrive"}}
-        <p>Цель: прибыть не позже {{.Plan.RequestedTime}}. Последнее подходящее отправление: {{.Plan.StartDeparture}}.</p>
+        <p>Цель: прибыть не позже {{.Plan.RequestedTime}} (запас {{.Plan.AdvanceMinutes}} мин; расчётный крайний срок {{.Plan.ArrivalDeadline}}). Последнее подходящее отправление: {{.Plan.StartDeparture}}.</p>
       {{else}}
         <p>Искать отправление не раньше {{.Plan.RequestedTime}}.</p>
       {{end}}
@@ -153,6 +157,14 @@
 
     <h3>Станции по маршруту</h3>
     <p>{{range $i, $station := .Plan.Stations}}{{if $i}} → {{end}}{{$station}}{{end}}</p>
+
+    <h3>Полный маршрут по времени</h3>
+    <table>
+      <thead><tr><th>Станция</th><th>Время</th><th>Событие</th></tr></thead>
+      <tbody>
+        {{range .Plan.Visits}}<tr><td>{{.Station}}</td><td>{{.Time}}</td><td>{{.Event}}</td></tr>{{end}}
+      </tbody>
+    </table>
 
     <h3>Отправления по участкам</h3>
     {{range .Plan.Legs}}
@@ -201,11 +213,14 @@
 
   function configureTimeMode() {
     const timeLabel = document.getElementById("time-label");
+    const arrivalBufferField = document.getElementById("arrivalBufferField");
     const update = () => {
       const selected = document.querySelector('input[name="mode"]:checked');
-      timeLabel.textContent = selected && selected.value === "arrive"
+      const arriving = selected && selected.value === "arrive";
+      timeLabel.textContent = arriving
         ? "Прибыть не позже"
         : "Выехать не раньше";
+      arrivalBufferField.hidden = !arriving;
     };
     document.querySelectorAll('input[name="mode"]').forEach((input) => {
       input.addEventListener("change", update);

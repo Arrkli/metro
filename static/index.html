@@ -6,12 +6,12 @@
   <meta name="description" content="Планировщик маршрутов Харьковского метро по расписанию поездов.">
   <title>Маршрут Харьковского метро</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./app.js?v=20261204-3" defer></script>
+  <script src="./app.js?v=20261204-4" defer></script>
 </head>
 <body>
   <main>
     <h1>Маршрут Харьковского метро</h1>
-    <p class="intro">Выберите станции, время отправления или прибытия и запас на пересадку.</p>
+    <p class="intro">Выберите станции, время отправления или прибытия, запас на пересадку и, при необходимости, время прибытия заранее.</p>
 
     <section class="card">
       <form id="routeForm">
@@ -47,6 +47,10 @@
           <div class="field">
             <label for="transferMinutes">Мой запас на пересадку (минут)</label>
             <input id="transferMinutes" type="number" min="0" max="60" value="2" required>
+          </div>
+          <div id="arrivalBufferField" class="field" hidden>
+            <label for="advanceMinutes">Приехать заранее (минут до указанного времени)</label>
+            <input id="advanceMinutes" type="number" min="0" max="360" value="0" required>
           </div>
         </div>
         <p class="note">Расчёт ориентировочный: в среднем 2,5 минуты на перегон и указанное время на пересадку. <a href="https://v-airport.com/route-ukraina/distance-time-metro-kharkov.html" target="_blank" rel="noopener noreferrer">Источник среднего времени</a>.</p>

@@ -78,10 +78,17 @@ type scheduleTransfer struct {
 	To   string
 }
 
+type scheduleVisit struct {
+	Station string
+	Time    string
+	Event   string
+}
+
 type schedulePath struct {
 	Stations                    []string
 	Legs                        []scheduleLeg
 	Transfers                   []scheduleTransfer
+	Visits                      []scheduleVisit
 	StartDeparture              string
 	EstimatedArrival            string
 	EstimatedArrivalHalfMinutes int
@@ -355,6 +362,11 @@ func (p *Planner) estimateTimetablePath(steps []PathStep, notBefore, transferMin
 			})
 			path.Stations = append(path.Stations, p.stationTitle(step.To))
 			readyHalfMinutes += transferMinutes * 2
+			path.Visits = append(path.Visits, scheduleVisit{
+				Station: p.stationTitle(step.To),
+				Time:    "~" + formatHalfMinute(readyHalfMinutes),
+				Event:   fmt.Sprintf("Пересадка, +%d мин (оценка)", transferMinutes),
+			})
 			index++
 			continue
 		}
@@ -395,6 +407,19 @@ func (p *Planner) estimateTimetablePath(steps []PathStep, notBefore, transferMin
 
 		leg.Direction = matchingSchedule.Direction
 		leg.PlannedDeparture = formatDeparture(departure)
+		path.Visits = append(path.Visits, scheduleVisit{
+			Station: p.stationTitle(step.From),
+			Time:    leg.PlannedDeparture,
+			Event:   "Отправление по расписанию",
+		})
+		for stationOffset := 1; stationOffset < len(leg.Stations); stationOffset++ {
+			arrivalHalfMinutes := departure.Minute*2 + stationOffset*estimatedHalfMinutesPerSegment
+			path.Visits = append(path.Visits, scheduleVisit{
+				Station: leg.Stations[stationOffset],
+				Time:    "~" + formatHalfMinute(arrivalHalfMinutes),
+				Event:   "Прибытие, +2,5 мин (оценка)",
+			})
+		}
 		readyHalfMinutes = departure.Minute*2 + segmentCount*estimatedHalfMinutesPerSegment
 		leg.EstimatedArrival = formatHalfMinute(readyHalfMinutes)
 		path.Legs = append(path.Legs, leg)

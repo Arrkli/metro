@@ -37,6 +37,7 @@ type webForm struct {
 	DestinationStation string
 	Time               string
 	TransferMinutes    int
+	AdvanceMinutes     int
 	Mode               string
 }
 
@@ -51,12 +52,15 @@ type webPageData struct {
 type webRoute struct {
 	Mode             string
 	RequestedTime    string
+	ArrivalDeadline  string
 	StartDeparture   string
 	TransferMinutes  int
+	AdvanceMinutes   int
 	EstimatedArrival string
 	Stations         []string
 	Legs             []scheduleLeg
 	Transfers        []scheduleTransfer
+	Visits           []scheduleVisit
 }
 
 func startWebServer(lines []Line, address string) error {
@@ -129,6 +133,7 @@ func initialWebPageData(planner *Planner) webPageData {
 		Form: webForm{
 			Time:            time.Now().Format("15:04"),
 			TransferMinutes: 2,
+			AdvanceMinutes:  0,
 			Mode:            departMode,
 		},
 	}
@@ -196,6 +201,13 @@ func submittedWebForm(r *http.Request, defaults webForm) (webForm, error) {
 		return form, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
 	}
 	form.TransferMinutes = transferMinutes
+	if value := r.FormValue("advanceMinutes"); value != "" {
+		advanceMinutes, err := strconv.Atoi(value)
+		if err != nil || advanceMinutes < 0 || advanceMinutes > 360 {
+			return form, fmt.Errorf("время прибытия заранее должно быть от 0 до 360 минут")
+		}
+		form.AdvanceMinutes = advanceMinutes
+	}
 	return form, nil
 }
 
@@ -214,6 +226,9 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	if form.TransferMinutes < 0 || form.TransferMinutes > 60 {
 		return nil, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
 	}
+	if form.AdvanceMinutes < 0 || form.AdvanceMinutes > 360 {
+		return nil, fmt.Errorf("время прибытия заранее должно быть от 0 до 360 минут")
+	}
 	if form.Mode != departMode && form.Mode != arriveMode {
 		return nil, fmt.Errorf("выберите режим поездки")
 	}
@@ -226,8 +241,13 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 		return nil, err
 	}
 	var path schedulePath
+	arrivalDeadline := startMinute
 	if form.Mode == arriveMode {
-		path, err = planner.latestEstimatedTimetablePath(steps, startMinute, form.TransferMinutes)
+		arrivalDeadline -= form.AdvanceMinutes
+		if arrivalDeadline < 0 {
+			return nil, fmt.Errorf("с учётом запаса срок прибытия не может быть раньше полуночи")
+		}
+		path, err = planner.latestEstimatedTimetablePath(steps, arrivalDeadline, form.TransferMinutes)
 	} else {
 		path, err = planner.estimateTimetablePath(steps, startMinute, form.TransferMinutes)
 	}
@@ -237,12 +257,15 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	return &webRoute{
 		Mode:             form.Mode,
 		RequestedTime:    formatMinute(startMinute),
+		ArrivalDeadline:  formatMinute(arrivalDeadline),
 		StartDeparture:   path.StartDeparture,
 		TransferMinutes:  form.TransferMinutes,
+		AdvanceMinutes:   form.AdvanceMinutes,
 		EstimatedArrival: path.EstimatedArrival,
 		Stations:         path.Stations,
 		Legs:             path.Legs,
 		Transfers:        path.Transfers,
+		Visits:           path.Visits,
 	}, nil
 }
 
