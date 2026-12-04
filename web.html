@@ -38,6 +38,9 @@
     }
     .field { min-width: 0; }
     .time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .mode { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 20px 0; }
+    .mode label { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
+    .mode input { accent-color: #1457c5; }
     button {
       border: 0;
       border-radius: 9px;
@@ -111,9 +114,14 @@
         </div>
       </div>
 
+      <div class="mode" role="group" aria-label="Режим поездки">
+        <label><input type="radio" name="mode" value="depart" {{if eq .Form.Mode "depart"}}checked{{end}}> Выехать не раньше указанного времени</label>
+        <label><input type="radio" name="mode" value="arrive" {{if eq .Form.Mode "arrive"}}checked{{end}}> Приехать к указанному времени</label>
+      </div>
+
       <div class="time-grid">
         <div class="field">
-          <label for="time">Показывать отправления не раньше</label>
+          <label id="time-label" for="time">{{if eq .Form.Mode "arrive"}}Прибыть не позже{{else}}Выехать не раньше{{end}}</label>
           <input id="time" name="time" type="time" value="{{.Form.Time}}" required>
         </div>
         <div class="field">
@@ -121,8 +129,7 @@
           <input id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="{{.Form.TransferMinutes}}" required>
         </div>
       </div>
-      <p class="note">Укажите, сколько времени вам нужно на переход. Это значение не используется для расчёта прибытия или проверки успеваемости.</p>
-      <p class="note">Путь выбирается по минимальному числу пересадок, затем по числу станций — время в пути не оценивается.</p>
+      <p class="note">Расчёт ориентировочный: в среднем 2,5 минуты на перегон и указанное время на пересадку. <a href="https://v-airport.com/route-ukraina/distance-time-metro-kharkov.html" target="_blank" rel="noopener noreferrer">Источник среднего времени</a>.</p>
       <button type="submit">Построить маршрут</button>
     </form>
   </section>
@@ -134,9 +141,14 @@
     <h2>Ваш маршрут</h2>
     <div class="summary">
       <p>Путь по схеме: минимальное число пересадок, затем минимальное число станций.</p>
-      <p>Показаны ближайшие отправления из расписания после {{.Plan.After}}.</p>
-      <p>Ваш запас на пересадку: {{.Plan.TransferMinutes}} мин (не проверяется по расписанию).</p>
-      <p class="warning">Время прибытия и возможность успеть на пересадку не рассчитываются: этих данных нет в расписании.</p>
+      {{if eq .Plan.Mode "arrive"}}
+        <p>Цель: прибыть не позже {{.Plan.RequestedTime}}. Последнее подходящее отправление: {{.Plan.StartDeparture}}.</p>
+      {{else}}
+        <p>Искать отправление не раньше {{.Plan.RequestedTime}}.</p>
+      {{end}}
+      <p>Ориентировочное прибытие: ~{{.Plan.EstimatedArrival}}.</p>
+      <p>Время на пересадку: {{.Plan.TransferMinutes}} мин.</p>
+      <p class="warning">Это оценка, а не официальное время прибытия: расчёт использует средние 2,5 минуты на перегон и введённое время пересадки. В расписании указаны только отправления.</p>
     </div>
 
     <h3>Станции по маршруту</h3>
@@ -147,17 +159,18 @@
       <div class="transfer">
         <p><strong>{{.From}} → {{.To}}</strong></p>
         <p>Направление: {{.Direction}}</p>
-        <p>Ближайшие отправления: {{range $i, $time := .Departures}}{{if $i}}, {{end}}{{$time}}{{else}}после выбранного времени отправлений нет{{end}}</p>
+        <p>Отправление по расписанию: {{.PlannedDeparture}}</p>
+        <p>Ориентировочное прибытие: ~{{.EstimatedArrival}}</p>
       </div>
     {{end}}
 
     {{if .Plan.Transfers}}
-    <h3>Пересадки по схеме (без проверки времени)</h3>
+    <h3>Пересадки по схеме</h3>
     {{range .Plan.Transfers}}
       <div class="transfer">{{.From}} → {{.To}}</div>
     {{end}}
     {{end}}
-    <p class="note">Отправления приведены отдельно для каждого участка. Их соответствие одному непрерывному маршруту не проверяется.</p>
+    <p class="note">Фактические интервалы движения и остановки в источнике отсутствуют, поэтому расчёт может отличаться от поездки.</p>
   </section>
   {{end}}
 </main>
@@ -186,8 +199,23 @@
     update();
   }
 
+  function configureTimeMode() {
+    const timeLabel = document.getElementById("time-label");
+    const update = () => {
+      const selected = document.querySelector('input[name="mode"]:checked');
+      timeLabel.textContent = selected && selected.value === "arrive"
+        ? "Прибыть не позже"
+        : "Выехать не раньше";
+    };
+    document.querySelectorAll('input[name="mode"]').forEach((input) => {
+      input.addEventListener("change", update);
+    });
+    update();
+  }
+
   configureStationSelect("startBranch", "startStation");
   configureStationSelect("destinationBranch", "destinationStation");
+  configureTimeMode();
 </script>
 </body>
 </html>

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"container/heap"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -10,7 +11,8 @@ import (
 )
 
 const (
-	scheduledDeparturesToShow = 5
+	scheduledDeparturesToShow      = 5
+	estimatedHalfMinutesPerSegment = 5
 )
 
 type Departure struct {
@@ -62,11 +64,13 @@ type Planner struct {
 }
 
 type scheduleLeg struct {
-	From       string
-	To         string
-	Direction  string
-	Stations   []string
-	Departures []string
+	From             string
+	To               string
+	Direction        string
+	Stations         []string
+	Departures       []string
+	PlannedDeparture string
+	EstimatedArrival string
 }
 
 type scheduleTransfer struct {
@@ -75,10 +79,15 @@ type scheduleTransfer struct {
 }
 
 type schedulePath struct {
-	Stations  []string
-	Legs      []scheduleLeg
-	Transfers []scheduleTransfer
+	Stations                    []string
+	Legs                        []scheduleLeg
+	Transfers                   []scheduleTransfer
+	StartDeparture              string
+	EstimatedArrival            string
+	EstimatedArrivalHalfMinutes int
 }
+
+var errNoScheduledDeparture = errors.New("нет подходящего отправления")
 
 type queueItem struct {
 	Node int
@@ -327,6 +336,113 @@ func (p *Planner) buildTimetablePath(steps []PathStep, notBefore int) (scheduleP
 	return path, nil
 }
 
+func (p *Planner) estimateTimetablePath(steps []PathStep, notBefore, transferMinutes int) (schedulePath, error) {
+	if transferMinutes < 0 || transferMinutes > 60 {
+		return schedulePath{}, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
+	}
+
+	path := schedulePath{}
+	readyHalfMinutes := notBefore * 2
+	for index := 0; index < len(steps); {
+		step := steps[index]
+		if len(path.Stations) == 0 {
+			path.Stations = append(path.Stations, p.stationTitle(step.From))
+		}
+		if step.Kind == transferStep {
+			path.Transfers = append(path.Transfers, scheduleTransfer{
+				From: p.stationTitle(step.From),
+				To:   p.stationTitle(step.To),
+			})
+			path.Stations = append(path.Stations, p.stationTitle(step.To))
+			readyHalfMinutes += transferMinutes * 2
+			index++
+			continue
+		}
+
+		from := p.Locations[step.From]
+		line := p.Lines[step.LineIndex]
+		leg := scheduleLeg{
+			From:     p.stationTitle(step.From),
+			Stations: []string{p.stationTitle(step.From)},
+		}
+		segmentCount := 0
+		for index < len(steps) && steps[index].Kind == rideStep &&
+			steps[index].LineIndex == step.LineIndex && steps[index].Direction == step.Direction {
+			leg.To = p.stationTitle(steps[index].To)
+			leg.Stations = append(leg.Stations, leg.To)
+			path.Stations = append(path.Stations, leg.To)
+			segmentCount++
+			index++
+		}
+
+		station := line.Stations[from.StationIndex]
+		var matchingSchedule *Schedule
+		for scheduleIndex := range station.Schedules {
+			schedule := &station.Schedules[scheduleIndex]
+			if lineDirection(line, from.StationIndex, schedule.Direction) == step.Direction {
+				matchingSchedule = schedule
+				break
+			}
+		}
+		if matchingSchedule == nil {
+			return schedulePath{}, fmt.Errorf("в расписании станции %q нет отправлений в нужном направлении", station.Title)
+		}
+		departure, ok := nextDepartureAtHalfMinute(matchingSchedule.Departures, readyHalfMinutes)
+		if !ok {
+			return schedulePath{}, fmt.Errorf("%w после %s на станции %q",
+				errNoScheduledDeparture, formatHalfMinute(readyHalfMinutes), station.Title)
+		}
+
+		leg.Direction = matchingSchedule.Direction
+		leg.PlannedDeparture = formatDeparture(departure)
+		readyHalfMinutes = departure.Minute*2 + segmentCount*estimatedHalfMinutesPerSegment
+		leg.EstimatedArrival = formatHalfMinute(readyHalfMinutes)
+		path.Legs = append(path.Legs, leg)
+		if path.StartDeparture == "" {
+			path.StartDeparture = leg.PlannedDeparture
+		}
+	}
+
+	if len(path.Legs) == 0 {
+		return schedulePath{}, fmt.Errorf("в маршруте нет участка поездки")
+	}
+	path.EstimatedArrivalHalfMinutes = readyHalfMinutes
+	path.EstimatedArrival = formatHalfMinute(readyHalfMinutes)
+	return path, nil
+}
+
+func (p *Planner) latestEstimatedTimetablePath(steps []PathStep, deadline, transferMinutes int) (schedulePath, error) {
+	earliest, err := p.estimateTimetablePath(steps, 0, transferMinutes)
+	if err != nil {
+		return schedulePath{}, err
+	}
+	if earliest.EstimatedArrivalHalfMinutes > deadline*2 {
+		return schedulePath{}, fmt.Errorf("даже самый ранний расчётный маршрут прибывает позже %s",
+			formatMinute(deadline))
+	}
+
+	latest := earliest
+	low, high := 0, deadline
+	for low <= high {
+		middle := low + (high-low)/2
+		candidate, err := p.estimateTimetablePath(steps, middle, transferMinutes)
+		if err != nil {
+			if errors.Is(err, errNoScheduledDeparture) {
+				high = middle - 1
+				continue
+			}
+			return schedulePath{}, err
+		}
+		if candidate.EstimatedArrivalHalfMinutes <= deadline*2 {
+			latest = candidate
+			low = middle + 1
+		} else {
+			high = middle - 1
+		}
+	}
+	return latest, nil
+}
+
 func (p *Planner) printTimetablePath(output io.Writer, path schedulePath) {
 	fmt.Fprintln(output, "\nПуть выбран по минимальному числу пересадок, затем по числу станций.")
 	fmt.Fprintf(output, "Станции: %s\n", strings.Join(path.Stations, " → "))
@@ -364,6 +480,18 @@ func lineDirection(line Line, stationIndex int, heading string) int {
 		return -1
 	}
 	return 0
+}
+
+func nextDepartureAtHalfMinute(departures []Departure, notBeforeHalfMinutes int) (Departure, bool) {
+	var next Departure
+	found := false
+	for _, departure := range departures {
+		if departure.Minute*2 >= notBeforeHalfMinutes && (!found || departure.Minute < next.Minute) {
+			next = departure
+			found = true
+		}
+	}
+	return next, found
 }
 
 func stationName(title string) string {
@@ -421,6 +549,20 @@ func formatMinute(minute int) string {
 	dayOffset := minute / (24 * 60)
 	minute %= 24 * 60
 	formatted := fmt.Sprintf("%02d:%02d", minute/60, minute%60)
+	if dayOffset > 0 {
+		return fmt.Sprintf("%s (+%d день)", formatted, dayOffset)
+	}
+	return formatted
+}
+
+func formatHalfMinute(halfMinutes int) string {
+	dayOffset := halfMinutes / (24 * 60 * 2)
+	clockHalfMinutes := halfMinutes % (24 * 60 * 2)
+	clockMinutes := clockHalfMinutes / 2
+	formatted := fmt.Sprintf("%02d:%02d", clockMinutes/60, clockMinutes%60)
+	if clockHalfMinutes%2 != 0 {
+		formatted += ":30"
+	}
 	if dayOffset > 0 {
 		return fmt.Sprintf("%s (+%d день)", formatted, dayOffset)
 	}

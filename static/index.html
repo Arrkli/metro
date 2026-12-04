@@ -6,12 +6,12 @@
   <meta name="description" content="Планировщик маршрутов Харьковского метро по расписанию поездов.">
   <title>Маршрут Харьковского метро</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=20261204-3" defer></script>
 </head>
 <body>
   <main>
     <h1>Маршрут Харьковского метро</h1>
-    <p class="intro">Выберите станции — сервис покажет путь по схеме и ближайшие отправления из расписания.</p>
+    <p class="intro">Выберите станции, время отправления или прибытия и запас на пересадку.</p>
 
     <section class="card">
       <form id="routeForm">
@@ -34,25 +34,29 @@
           </div>
         </div>
 
+        <div class="mode" role="group" aria-label="Режим поездки">
+          <label><input type="radio" name="mode" value="depart" checked> Выехать не раньше указанного времени</label>
+          <label><input type="radio" name="mode" value="arrive"> Приехать к указанному времени</label>
+        </div>
+
         <div class="time-grid">
           <div class="field">
-            <label for="time">Показывать отправления не раньше</label>
+            <label id="time-label" for="time">Выехать не раньше</label>
             <input id="time" type="time" required>
           </div>
           <div class="field">
             <label for="transferMinutes">Мой запас на пересадку (минут)</label>
-            <input id="transferMinutes" type="number" min="0" max="60" value="5" required>
+            <input id="transferMinutes" type="number" min="0" max="60" value="2" required>
           </div>
         </div>
-        <p class="note">Укажите, сколько времени вам нужно на переход. Это значение не используется для расчёта прибытия или проверки успеваемости.</p>
-        <p class="note">Путь выбирается по минимальному числу пересадок, затем по числу станций. Время в пути и успеваемость пересадок не оцениваются.</p>
+        <p class="note">Расчёт ориентировочный: в среднем 2,5 минуты на перегон и указанное время на пересадку. <a href="https://v-airport.com/route-ukraina/distance-time-metro-kharkov.html" target="_blank" rel="noopener noreferrer">Источник среднего времени</a>.</p>
         <button id="submitButton" type="submit" disabled>Построить маршрут</button>
       </form>
     </section>
 
     <p id="status" class="status" role="status" aria-live="polite">Загружаем расписание…</p>
     <section id="result" class="card" aria-live="polite" hidden></section>
-    <p class="note footer-note">Время прибытия и соответствие отправлений на разных участках одному поезду в источнике не указаны. Отправления показаны отдельно по расписанию каждой станции.</p>
+    <p class="note footer-note">Источник расписания содержит отправления, но не точное время прибытия. Для оценки используется среднее 2,5 минуты на перегон; фактическое время поездки может отличаться.</p>
   </main>
 </body>
 </html>

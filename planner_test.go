@@ -111,6 +111,34 @@ func TestFindPathPrefersFewerTransfersOverShorterPath(t *testing.T) {
 	}
 }
 
+func TestEstimatedTimetablePathUsesTransferTimeAndFindsLatestDeparture(t *testing.T) {
+	planner := timetableTestPlanner()
+	steps, err := planner.FindPath(0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	departing, err := planner.estimateTimetablePath(steps, 7*60+59, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if departing.StartDeparture != "08:00" || departing.Legs[0].EstimatedArrival != "08:02:30" ||
+		departing.Legs[1].PlannedDeparture != "08:20" || departing.EstimatedArrival != "08:22:30" {
+		t.Fatalf("departure estimate = %+v, want 08:00 → 08:02:30, transfer 10m, 08:20 → 08:22:30", departing)
+	}
+
+	arriving, err := planner.latestEstimatedTimetablePath(steps, 8*60+23, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arriving.StartDeparture != "08:10*" || arriving.EstimatedArrival != "08:22:30" {
+		t.Fatalf("arrival estimate = %+v, want latest departure 08:10* and arrival 08:22:30", arriving)
+	}
+	if _, err := planner.latestEstimatedTimetablePath(steps, 8*60+12, 0); err == nil {
+		t.Fatal("latestEstimatedTimetablePath found a route before the earliest estimated arrival")
+	}
+}
+
 func TestParseTableReadsMinutesAndLastTrainMarker(t *testing.T) {
 	doc, err := parseTestHTML(`<table><tbody><tr><td>5:</td><td>31</td><td>&nbsp;</td><td>50*</td></tr></tbody></table>`)
 	if err != nil {
@@ -129,7 +157,7 @@ func TestParseTableReadsMinutesAndLastTrainMarker(t *testing.T) {
 	}
 }
 
-func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
+func TestWebRouteSupportsDepartAndArriveModes(t *testing.T) {
 	handler, err := newWebHandler(timetableTestPlanner())
 	if err != nil {
 		t.Fatal(err)
@@ -141,41 +169,47 @@ func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
 		t.Fatalf("GET / status = %d, want 200", getResponse.Code)
 	}
 	if !strings.Contains(getResponse.Body.String(), `id="time" name="time" type="time"`) ||
-		!strings.Contains(getResponse.Body.String(), `id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="5"`) ||
+		!strings.Contains(getResponse.Body.String(), `id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="2"`) ||
+		!strings.Contains(getResponse.Body.String(), `name="mode" value="depart" checked`) ||
+		!strings.Contains(getResponse.Body.String(), `name="mode" value="arrive"`) ||
 		strings.Contains(getResponse.Body.String(), `name="advanceMinutes"`) {
-		t.Fatalf("GET / did not render the schedule form and separate transfer input:\n%s", getResponse.Body.String())
+		t.Fatalf("GET / did not render the trip mode and time inputs:\n%s", getResponse.Body.String())
 	}
 
-	form := url.Values{
-		"startBranch":        {"0"},
-		"startStation":       {"0:0"},
-		"destinationBranch":  {"1"},
-		"destinationStation": {"1:1"},
-		"time":               {"07:59"},
-		"transferMinutes":    {"12"},
+	submit := func(mode, time, transferMinutes string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{
+			"startBranch":        {"0"},
+			"startStation":       {"0:0"},
+			"destinationBranch":  {"1"},
+			"destinationStation": {"1:1"},
+			"mode":               {mode},
+			"time":               {time},
+			"transferMinutes":    {transferMinutes},
+		}
+		request := httptest.NewRequest(http.MethodPost, "/route", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
 	}
-	postRequest := httptest.NewRequest(http.MethodPost, "/route", strings.NewReader(form.Encode()))
-	postRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postResponse := httptest.NewRecorder()
-	handler.ServeHTTP(postResponse, postRequest)
-	if postResponse.Code != http.StatusOK {
-		t.Fatalf("POST /route status = %d, want 200:\n%s", postResponse.Code, postResponse.Body.String())
+	departResponse := submit(departMode, "07:59", "10")
+	if departResponse.Code != http.StatusOK {
+		t.Fatalf("depart POST status = %d, want 200:\n%s", departResponse.Code, departResponse.Body.String())
 	}
-	for _, expected := range []string{
-		"08:00, 08:10*",
-		"08:10, 08:20",
-		"Ваш запас на пересадку: 12 мин",
-		"не проверяется по расписанию",
-		"не рассчитываются",
-		"без проверки времени",
-	} {
-		if !strings.Contains(postResponse.Body.String(), expected) {
-			t.Errorf("schedule response does not contain %q:\n%s", expected, postResponse.Body.String())
+	for _, expected := range []string{"Искать отправление не раньше 07:59", "Отправление по расписанию: 08:00", "Ориентировочное прибытие: ~08:02:30", "Отправление по расписанию: 08:20", "Ориентировочное прибытие: ~08:22:30"} {
+		if !strings.Contains(departResponse.Body.String(), expected) {
+			t.Errorf("depart response does not contain %q:\n%s", expected, departResponse.Body.String())
 		}
 	}
-	for _, forbidden := range []string{"Ожидаемое прибытие", "прибытие ~", "08:02"} {
-		if strings.Contains(postResponse.Body.String(), forbidden) {
-			t.Errorf("schedule response contains estimated value %q:\n%s", forbidden, postResponse.Body.String())
+
+	arriveResponse := submit(arriveMode, "08:23", "0")
+	if arriveResponse.Code != http.StatusOK {
+		t.Fatalf("arrive POST status = %d, want 200:\n%s", arriveResponse.Code, arriveResponse.Body.String())
+	}
+	for _, expected := range []string{"прибыть не позже 08:23", "Последнее подходящее отправление: 08:10*", "Ориентировочное прибытие: ~08:22:30"} {
+		if !strings.Contains(arriveResponse.Body.String(), expected) {
+			t.Errorf("arrive response does not contain %q:\n%s", expected, arriveResponse.Body.String())
 		}
 	}
 }

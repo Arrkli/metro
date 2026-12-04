@@ -14,6 +14,11 @@ import (
 //go:embed web.html
 var webFiles embed.FS
 
+const (
+	departMode = "depart"
+	arriveMode = "arrive"
+)
+
 type branchOption struct {
 	Index int
 	Title string
@@ -32,6 +37,7 @@ type webForm struct {
 	DestinationStation string
 	Time               string
 	TransferMinutes    int
+	Mode               string
 }
 
 type webPageData struct {
@@ -43,11 +49,14 @@ type webPageData struct {
 }
 
 type webRoute struct {
-	After           string
-	TransferMinutes int
-	Stations        []string
-	Legs            []scheduleLeg
-	Transfers       []scheduleTransfer
+	Mode             string
+	RequestedTime    string
+	StartDeparture   string
+	TransferMinutes  int
+	EstimatedArrival string
+	Stations         []string
+	Legs             []scheduleLeg
+	Transfers        []scheduleTransfer
 }
 
 func startWebServer(lines []Line, address string) error {
@@ -119,7 +128,8 @@ func initialWebPageData(planner *Planner) webPageData {
 	data := webPageData{
 		Form: webForm{
 			Time:            time.Now().Format("15:04"),
-			TransferMinutes: 5,
+			TransferMinutes: 2,
+			Mode:            departMode,
 		},
 	}
 	for lineIndex, line := range planner.Lines {
@@ -173,6 +183,14 @@ func submittedWebForm(r *http.Request, defaults webForm) (webForm, error) {
 	} else {
 		return form, fmt.Errorf("укажите время поездки")
 	}
+	mode := r.FormValue("mode")
+	if mode == "" {
+		mode = departMode
+	}
+	if mode != departMode && mode != arriveMode {
+		return form, fmt.Errorf("выберите режим поездки")
+	}
+	form.Mode = mode
 	transferMinutes, err := strconv.Atoi(r.FormValue("transferMinutes"))
 	if err != nil || transferMinutes < 0 || transferMinutes > 60 {
 		return form, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
@@ -196,6 +214,9 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	if form.TransferMinutes < 0 || form.TransferMinutes > 60 {
 		return nil, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
 	}
+	if form.Mode != departMode && form.Mode != arriveMode {
+		return nil, fmt.Errorf("выберите режим поездки")
+	}
 	startMinute, err := parseClock(form.Time)
 	if err != nil {
 		return nil, err
@@ -204,16 +225,24 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, err := planner.buildTimetablePath(steps, startMinute)
+	var path schedulePath
+	if form.Mode == arriveMode {
+		path, err = planner.latestEstimatedTimetablePath(steps, startMinute, form.TransferMinutes)
+	} else {
+		path, err = planner.estimateTimetablePath(steps, startMinute, form.TransferMinutes)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &webRoute{
-		After:           formatMinute(startMinute),
-		TransferMinutes: form.TransferMinutes,
-		Stations:        path.Stations,
-		Legs:            path.Legs,
-		Transfers:       path.Transfers,
+		Mode:             form.Mode,
+		RequestedTime:    formatMinute(startMinute),
+		StartDeparture:   path.StartDeparture,
+		TransferMinutes:  form.TransferMinutes,
+		EstimatedArrival: path.EstimatedArrival,
+		Stations:         path.Stations,
+		Legs:             path.Legs,
+		Transfers:        path.Transfers,
 	}, nil
 }
 
