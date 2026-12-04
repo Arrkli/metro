@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Маршрут Харьковского метро</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f1f4f8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 16px; }
+    main { max-width: 860px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.3rem); }
+    .intro, .note { color: #596579; line-height: 1.5; }
+    .card {
+      background: #fff;
+      border: 1px solid #dfe5ee;
+      border-radius: 16px;
+      box-shadow: 0 8px 28px rgba(27, 44, 75, .06);
+      margin-top: 20px;
+      padding: 24px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    label { display: block; font-weight: 650; margin-bottom: 7px; }
+    select, input[type="time"], input[type="number"] {
+      width: 100%;
+      min-height: 44px;
+      border: 1px solid #c8d1df;
+      border-radius: 9px;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      padding: 9px 11px;
+    }
+    .field { min-width: 0; }
+    .mode { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 20px 0; }
+    .mode label { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; margin: 0; }
+    .mode input { accent-color: #1457c5; }
+    .time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    button {
+      border: 0;
+      border-radius: 9px;
+      background: #1457c5;
+      color: #fff;
+      cursor: pointer;
+      font: inherit;
+      font-weight: 700;
+      min-height: 46px;
+      margin-top: 20px;
+      padding: 10px 20px;
+    }
+    button:hover { background: #0e469f; }
+    .error { background: #fff0ef; border: 1px solid #f1c1bc; color: #8c241b; border-radius: 9px; padding: 12px 14px; }
+    .summary { background: #eef5ff; border-radius: 10px; padding: 14px 16px; line-height: 1.55; }
+    .summary p { margin: 4px 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { border-bottom: 1px solid #e5e9f0; padding: 11px 8px; text-align: left; vertical-align: top; }
+    th { color: #586477; font-size: .9rem; }
+    td:first-child { font-weight: 600; }
+    .transfer { border-left: 3px solid #e1a100; margin: 12px 0; padding: 8px 12px; }
+    .warning { color: #795300; }
+    #run-warning { max-width: 860px; margin: 48px auto; }
+    #app { display: none; }
+    body[data-server-rendered="yes"] #run-warning { display: none; }
+    body[data-server-rendered="yes"] #app { display: block; }
+    @media (max-width: 620px) {
+      body { padding: 20px 10px; }
+      .card { padding: 17px; }
+      .grid, .time-grid { grid-template-columns: 1fr; gap: 14px; }
+      th, td { padding: 9px 5px; font-size: .92rem; }
+    }
+  </style>
+</head>
+<body data-server-rendered="{{if .Branches}}yes{{end}}">
+<section id="run-warning" class="card">
+  <h1>Запустите веб-приложение</h1>
+  <p>Эта страница — шаблон, её нельзя открывать напрямую как файл.</p>
+  <p>Откройте PowerShell в папке <code>D:\123\gogo\metro</code>, выполните <code>go run .</code>, затем перейдите на <a href="http://127.0.0.1:8080">http://127.0.0.1:8080</a>.</p>
+</section>
+<main id="app">
+  <h1>Маршрут Харьковского метро</h1>
+  <p class="intro">Выберите ветки и станции, задайте время поездки — сервис построит маршрут с учётом пересадок. Используется расписание на текущий день; оно загружается при запуске сервера.</p>
+
+  <section class="card">
+    <form method="post" action="/route">
+      <div class="grid">
+        <div class="field">
+          <label for="startBranch">Ветка отправления</label>
+          <select id="startBranch" name="startBranch">
+            {{range .Branches}}<option value="{{.Index}}" {{if eq $.Form.StartBranch .Index}}selected{{end}}>{{.Title}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label for="startStation">Станция отправления</label>
+          <select id="startStation" name="startStation">
+            {{range .Stations}}<option value="{{.Value}}" data-line="{{.LineIndex}}" {{if eq $.Form.StartStation .Value}}selected{{end}}>{{.Title}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label for="destinationBranch">Ветка назначения</label>
+          <select id="destinationBranch" name="destinationBranch">
+            {{range .Branches}}<option value="{{.Index}}" {{if eq $.Form.DestinationBranch .Index}}selected{{end}}>{{.Title}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label for="destinationStation">Станция назначения</label>
+          <select id="destinationStation" name="destinationStation">
+            {{range .Stations}}<option value="{{.Value}}" data-line="{{.LineIndex}}" {{if eq $.Form.DestinationStation .Value}}selected{{end}}>{{.Title}}</option>{{end}}
+          </select>
+        </div>
+      </div>
+
+      <div class="mode">
+        <label><input type="radio" name="mode" value="depart" {{if eq .Form.Mode "depart"}}checked{{end}}> Выехать не раньше указанного времени</label>
+        <label><input type="radio" name="mode" value="arrive" {{if eq .Form.Mode "arrive"}}checked{{end}}> Приехать к указанному времени</label>
+      </div>
+
+      <div class="time-grid">
+        <div class="field">
+          <label for="time">Время</label>
+          <input id="time" name="time" type="time" value="{{.Form.Time}}" required>
+        </div>
+        <div class="field" id="advanceField">
+          <label for="advanceMinutes">Приехать заранее (минут)</label>
+          <input id="advanceMinutes" name="advanceMinutes" type="number" min="0" max="360" value="{{.Form.AdvanceMinutes}}">
+        </div>
+      </div>
+      <p class="note">Если выбрано прибытие к указанному времени, запас вычитается из целевого времени. Например, к 18:00 с запасом 10 минут — значит приехать не позже 17:50.</p>
+      <button type="submit">Построить маршрут</button>
+    </form>
+  </section>
+
+  {{if .Error}}<section class="card error" role="alert">{{.Error}}</section>{{end}}
+
+  {{if .Plan}}
+  <section class="card" aria-live="polite">
+    <h2>Ваш маршрут</h2>
+    <div class="summary">
+      <p>{{.Plan.Goal}}</p>
+      {{if .Plan.StartInstruction}}<p>{{.Plan.StartInstruction}}</p>{{end}}
+      <p><strong>Ожидаемое прибытие:</strong> ~{{.Plan.ExpectedArrival}}</p>
+      {{if .Plan.MissedDeparture}}<p class="warning">{{.Plan.MissedDeparture}}</p>{{end}}
+    </div>
+
+    <table>
+      <thead><tr><th>Станция</th><th>Прибытие</th><th>Отправление</th></tr></thead>
+      <tbody>
+      {{range .Plan.Stops}}
+        <tr>
+          <td>{{.Station}}</td>
+          <td>{{if .Arrival}}{{.Arrival}}{{else}}—{{end}}</td>
+          <td>{{if .Departure}}{{.Departure}}{{else}}—{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+
+    {{range .Plan.Transfers}}
+      <div class="transfer">Пересадка: {{.From}} → {{.To}}; {{.Start}}–{{.End}} (около 5 минут).</div>
+    {{end}}
+    {{if .Plan.LastTrainWarning}}<p class="warning">* Последний поезд: входы на станции закрываются в 22:00, приходите заранее.</p>{{end}}
+    <p class="note">Время прибытия между станциями расчётное: заложено 2 минуты на перегон, стоянки не учитываются.</p>
+  </section>
+  {{end}}
+</main>
+
+<script>
+  function filterStations(branchSelect, stationSelect) {
+    const branch = branchSelect.value;
+    const options = Array.from(stationSelect.options);
+    let firstVisible = null;
+    let selectedVisible = false;
+    for (const option of options) {
+      const visible = option.dataset.line === branch;
+      option.hidden = !visible;
+      option.disabled = !visible;
+      if (visible && firstVisible === null) firstVisible = option;
+      if (visible && option.selected) selectedVisible = true;
+    }
+    if (!selectedVisible && firstVisible) firstVisible.selected = true;
+  }
+
+  function configureStationSelect(branchId, stationId) {
+    const branch = document.getElementById(branchId);
+    const station = document.getElementById(stationId);
+    const update = () => filterStations(branch, station);
+    branch.addEventListener("change", update);
+    update();
+  }
+
+  function updateAdvanceVisibility() {
+    const selected = document.querySelector('input[name="mode"]:checked');
+    document.getElementById("advanceField").hidden = !selected || selected.value !== "arrive";
+  }
+
+  configureStationSelect("startBranch", "startStation");
+  configureStationSelect("destinationBranch", "destinationStation");
+  document.querySelectorAll('input[name="mode"]').forEach((input) => {
+    input.addEventListener("change", updateAdvanceVisibility);
+  });
+  updateAdvanceVisibility();
+</script>
+</body>
+</html>
