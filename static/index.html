@@ -39,7 +39,12 @@
             <label for="time">Показывать отправления не раньше</label>
             <input id="time" type="time" required>
           </div>
+          <div class="field">
+            <label for="transferMinutes">Мой запас на пересадку (минут)</label>
+            <input id="transferMinutes" type="number" min="0" max="60" value="5" required>
+          </div>
         </div>
+        <p class="note">Укажите, сколько времени вам нужно на переход. Это значение не используется для расчёта прибытия или проверки успеваемости.</p>
         <p class="note">Путь выбирается по минимальному числу пересадок, затем по числу станций. Время в пути и успеваемость пересадок не оцениваются.</p>
         <button id="submitButton" type="submit" disabled>Построить маршрут</button>
       </form>

@@ -141,9 +141,9 @@ func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
 		t.Fatalf("GET / status = %d, want 200", getResponse.Code)
 	}
 	if !strings.Contains(getResponse.Body.String(), `id="time" name="time" type="time"`) ||
-		strings.Contains(getResponse.Body.String(), `name="transferMinutes"`) ||
+		!strings.Contains(getResponse.Body.String(), `id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="5"`) ||
 		strings.Contains(getResponse.Body.String(), `name="advanceMinutes"`) {
-		t.Fatalf("GET / did not render the schedule-only form:\n%s", getResponse.Body.String())
+		t.Fatalf("GET / did not render the schedule form and separate transfer input:\n%s", getResponse.Body.String())
 	}
 
 	form := url.Values{
@@ -152,6 +152,7 @@ func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
 		"destinationBranch":  {"1"},
 		"destinationStation": {"1:1"},
 		"time":               {"07:59"},
+		"transferMinutes":    {"12"},
 	}
 	postRequest := httptest.NewRequest(http.MethodPost, "/route", strings.NewReader(form.Encode()))
 	postRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -163,6 +164,8 @@ func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
 	for _, expected := range []string{
 		"08:00, 08:10*",
 		"08:10, 08:20",
+		"Ваш запас на пересадку: 12 мин",
+		"не проверяется по расписанию",
 		"не рассчитываются",
 		"без проверки времени",
 	} {
@@ -173,6 +176,41 @@ func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
 	for _, forbidden := range []string{"Ожидаемое прибытие", "прибытие ~", "08:02"} {
 		if strings.Contains(postResponse.Body.String(), forbidden) {
 			t.Errorf("schedule response contains estimated value %q:\n%s", forbidden, postResponse.Body.String())
+		}
+	}
+}
+
+func TestSubmittedWebFormValidatesTransferMinutes(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		valid bool
+	}{
+		{value: "0", valid: true},
+		{value: "60", valid: true},
+		{value: "-1"},
+		{value: "61"},
+		{value: "five"},
+		{value: ""},
+	} {
+		form := url.Values{
+			"startBranch":        {"0"},
+			"startStation":       {"0:0"},
+			"destinationBranch":  {"0"},
+			"destinationStation": {"0:1"},
+			"time":               {"08:00"},
+			"transferMinutes":    {test.value},
+		}
+		request := httptest.NewRequest(http.MethodPost, "/route", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if err := request.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		_, err := submittedWebForm(request, webForm{})
+		if test.valid && err != nil {
+			t.Errorf("transferMinutes=%q rejected: %v", test.value, err)
+		}
+		if !test.valid && err == nil {
+			t.Errorf("transferMinutes=%q accepted, want validation error", test.value)
 		}
 	}
 }

@@ -8,6 +8,7 @@ const startStation = document.getElementById("startStation");
 const destinationBranch = document.getElementById("destinationBranch");
 const destinationStation = document.getElementById("destinationStation");
 const submitButton = document.getElementById("submitButton");
+const transferInput = document.getElementById("transferMinutes");
 let network;
 
 const scheduledDeparturesToShow = 5;
@@ -226,7 +227,7 @@ function appendText(parent, tag, text, className) {
   return element;
 }
 
-function renderRoute(path, notBefore) {
+function renderRoute(path, notBefore, transferMinutes) {
   result.replaceChildren();
   result.hidden = false;
   appendText(result, "h2", "Ваш маршрут");
@@ -235,6 +236,8 @@ function renderRoute(path, notBefore) {
   result.append(summary);
   appendText(summary, "p", `Показаны ближайшие отправления из расписания после ${notBefore}.`);
   appendText(summary, "p", "Путь выбран по минимальному числу пересадок, затем по числу станций.");
+  appendText(summary, "p",
+    `Ваш запас на пересадку: ${transferMinutes} мин (не проверяется по расписанию).`);
   appendText(summary, "p",
     "Время прибытия и возможность успеть на пересадку не рассчитываются: этих данных нет в расписании.",
     "warning");
@@ -275,6 +278,13 @@ function parseTime(value) {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
+function formatMinute(minute) {
+  const dayOffset = Math.floor(minute / 1440);
+  const clockMinute = ((minute % 1440) + 1440) % 1440;
+  const formatted = `${String(Math.floor(clockMinute / 60)).padStart(2, "0")}:${String(clockMinute % 60).padStart(2, "0")}`;
+  return dayOffset > 0 ? `${formatted} (+${dayOffset} день)` : formatted;
+}
+
 function showError(message) {
   statusMessage.textContent = message;
   statusMessage.className = "status error";
@@ -290,8 +300,12 @@ form.addEventListener("submit", (event) => {
     const destination = stationValue(destinationStation);
     if (start === destination) throw new Error("Выберите разные станции отправления и назначения.");
     const notBefore = document.getElementById("time").value;
+    const transferMinutes = Number(transferInput.value);
+    if (!Number.isInteger(transferMinutes) || transferMinutes < 0 || transferMinutes > 60) {
+      throw new Error("Время пересадки должно быть от 0 до 60 минут.");
+    }
     const path = buildTimetablePath(findPath(start, destination), parseTime(notBefore));
-    renderRoute(path, notBefore);
+    renderRoute(path, notBefore, transferMinutes);
     statusMessage.textContent = "";
     statusMessage.className = "status";
   } catch (error) {

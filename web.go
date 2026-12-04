@@ -31,6 +31,7 @@ type webForm struct {
 	DestinationBranch  int
 	DestinationStation string
 	Time               string
+	TransferMinutes    int
 }
 
 type webPageData struct {
@@ -42,10 +43,11 @@ type webPageData struct {
 }
 
 type webRoute struct {
-	After     string
-	Stations  []string
-	Legs      []scheduleLeg
-	Transfers []scheduleTransfer
+	After           string
+	TransferMinutes int
+	Stations        []string
+	Legs            []scheduleLeg
+	Transfers       []scheduleTransfer
 }
 
 func startWebServer(lines []Line, address string) error {
@@ -116,7 +118,8 @@ func newWebHandler(planner *Planner) (http.Handler, error) {
 func initialWebPageData(planner *Planner) webPageData {
 	data := webPageData{
 		Form: webForm{
-			Time: time.Now().Format("15:04"),
+			Time:            time.Now().Format("15:04"),
+			TransferMinutes: 5,
 		},
 	}
 	for lineIndex, line := range planner.Lines {
@@ -170,6 +173,11 @@ func submittedWebForm(r *http.Request, defaults webForm) (webForm, error) {
 	} else {
 		return form, fmt.Errorf("укажите время поездки")
 	}
+	transferMinutes, err := strconv.Atoi(r.FormValue("transferMinutes"))
+	if err != nil || transferMinutes < 0 || transferMinutes > 60 {
+		return form, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
+	}
+	form.TransferMinutes = transferMinutes
 	return form, nil
 }
 
@@ -185,6 +193,9 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	if start == destination {
 		return nil, fmt.Errorf("выберите разные станции отправления и назначения")
 	}
+	if form.TransferMinutes < 0 || form.TransferMinutes > 60 {
+		return nil, fmt.Errorf("время пересадки должно быть от 0 до 60 минут")
+	}
 	startMinute, err := parseClock(form.Time)
 	if err != nil {
 		return nil, err
@@ -198,10 +209,11 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 		return nil, err
 	}
 	return &webRoute{
-		After:     formatMinute(startMinute),
-		Stations:  path.Stations,
-		Legs:      path.Legs,
-		Transfers: path.Transfers,
+		After:           formatMinute(startMinute),
+		TransferMinutes: form.TransferMinutes,
+		Stations:        path.Stations,
+		Legs:            path.Legs,
+		Transfers:       path.Transfers,
 	}, nil
 }
 
