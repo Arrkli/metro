@@ -26,7 +26,7 @@
     }
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
     label { display: block; font-weight: 650; margin-bottom: 7px; }
-    select, input[type="time"], input[type="number"] {
+    select, input[type="time"] {
       width: 100%;
       min-height: 44px;
       border: 1px solid #c8d1df;
@@ -37,10 +37,7 @@
       padding: 9px 11px;
     }
     .field { min-width: 0; }
-    .mode { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 20px 0; }
-    .mode label { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; margin: 0; }
-    .mode input { accent-color: #1457c5; }
-    .time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .time-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
     button {
       border: 0;
       border-radius: 9px;
@@ -83,7 +80,7 @@
 </section>
 <main id="app">
   <h1>Маршрут Харьковского метро</h1>
-  <p class="intro">Выберите ветки и станции, задайте время поездки — сервис построит маршрут с учётом пересадок. Используется расписание на текущий день; оно загружается при запуске сервера.</p>
+  <p class="intro">Выберите станции — сервис покажет путь по схеме и ближайшие отправления из расписания на текущий день.</p>
 
   <section class="card">
     <form method="post" action="/route">
@@ -114,22 +111,13 @@
         </div>
       </div>
 
-      <div class="mode">
-        <label><input type="radio" name="mode" value="depart" {{if eq .Form.Mode "depart"}}checked{{end}}> Выехать не раньше указанного времени</label>
-        <label><input type="radio" name="mode" value="arrive" {{if eq .Form.Mode "arrive"}}checked{{end}}> Приехать к указанному времени</label>
-      </div>
-
       <div class="time-grid">
         <div class="field">
-          <label for="time">Время</label>
+          <label for="time">Показывать отправления не раньше</label>
           <input id="time" name="time" type="time" value="{{.Form.Time}}" required>
         </div>
-        <div class="field" id="advanceField">
-          <label for="advanceMinutes">Приехать заранее (минут)</label>
-          <input id="advanceMinutes" name="advanceMinutes" type="number" min="0" max="360" value="{{.Form.AdvanceMinutes}}">
-        </div>
       </div>
-      <p class="note">Если выбрано прибытие к указанному времени, запас вычитается из целевого времени. Например, к 18:00 с запасом 10 минут — значит приехать не позже 17:50.</p>
+      <p class="note">Путь выбирается по минимальному числу пересадок, затем по числу станций — время в пути не оценивается.</p>
       <button type="submit">Построить маршрут</button>
     </form>
   </section>
@@ -140,30 +128,30 @@
   <section class="card" aria-live="polite">
     <h2>Ваш маршрут</h2>
     <div class="summary">
-      <p>{{.Plan.Goal}}</p>
-      {{if .Plan.StartInstruction}}<p>{{.Plan.StartInstruction}}</p>{{end}}
-      <p><strong>Ожидаемое прибытие:</strong> ~{{.Plan.ExpectedArrival}}</p>
-      {{if .Plan.MissedDeparture}}<p class="warning">{{.Plan.MissedDeparture}}</p>{{end}}
+      <p>Путь по схеме: минимальное число пересадок, затем минимальное число станций.</p>
+      <p>Показаны ближайшие отправления из расписания после {{.Plan.After}}.</p>
+      <p class="warning">Время прибытия и возможность успеть на пересадку не рассчитываются: этих данных нет в расписании.</p>
     </div>
 
-    <table>
-      <thead><tr><th>Станция</th><th>Прибытие</th><th>Отправление</th></tr></thead>
-      <tbody>
-      {{range .Plan.Stops}}
-        <tr>
-          <td>{{.Station}}</td>
-          <td>{{if .Arrival}}{{.Arrival}}{{else}}—{{end}}</td>
-          <td>{{if .Departure}}{{.Departure}}{{else}}—{{end}}</td>
-        </tr>
-      {{end}}
-      </tbody>
-    </table>
+    <h3>Станции по маршруту</h3>
+    <p>{{range $i, $station := .Plan.Stations}}{{if $i}} → {{end}}{{$station}}{{end}}</p>
 
-    {{range .Plan.Transfers}}
-      <div class="transfer">Пересадка: {{.From}} → {{.To}}; {{.Start}}–{{.End}} (около 5 минут).</div>
+    <h3>Отправления по участкам</h3>
+    {{range .Plan.Legs}}
+      <div class="transfer">
+        <p><strong>{{.From}} → {{.To}}</strong></p>
+        <p>Направление: {{.Direction}}</p>
+        <p>Ближайшие отправления: {{range $i, $time := .Departures}}{{if $i}}, {{end}}{{$time}}{{else}}после выбранного времени отправлений нет{{end}}</p>
+      </div>
     {{end}}
-    {{if .Plan.LastTrainWarning}}<p class="warning">* Последний поезд: входы на станции закрываются в 22:00, приходите заранее.</p>{{end}}
-    <p class="note">Время прибытия между станциями расчётное: заложено 2 минуты на перегон, стоянки не учитываются.</p>
+
+    {{if .Plan.Transfers}}
+    <h3>Пересадки по схеме (без проверки времени)</h3>
+    {{range .Plan.Transfers}}
+      <div class="transfer">{{.From}} → {{.To}}</div>
+    {{end}}
+    {{end}}
+    <p class="note">Отправления приведены отдельно для каждого участка. Их соответствие одному непрерывному маршруту не проверяется.</p>
   </section>
   {{end}}
 </main>
@@ -192,17 +180,8 @@
     update();
   }
 
-  function updateAdvanceVisibility() {
-    const selected = document.querySelector('input[name="mode"]:checked');
-    document.getElementById("advanceField").hidden = !selected || selected.value !== "arrive";
-  }
-
   configureStationSelect("startBranch", "startStation");
   configureStationSelect("destinationBranch", "destinationStation");
-  document.querySelectorAll('input[name="mode"]').forEach((input) => {
-    input.addEventListener("change", updateAdvanceVisibility);
-  });
-  updateAdvanceVisibility();
 </script>
 </body>
 </html>

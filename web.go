@@ -30,9 +30,7 @@ type webForm struct {
 	StartStation       string
 	DestinationBranch  int
 	DestinationStation string
-	Mode               string
 	Time               string
-	AdvanceMinutes     int
 }
 
 type webPageData struct {
@@ -44,26 +42,10 @@ type webPageData struct {
 }
 
 type webRoute struct {
-	Goal             string
-	StartInstruction string
-	ExpectedArrival  string
-	MissedDeparture  string
-	Stops            []webStop
-	Transfers        []webTransfer
-	LastTrainWarning bool
-}
-
-type webStop struct {
-	Station   string
-	Arrival   string
-	Departure string
-}
-
-type webTransfer struct {
-	From  string
-	To    string
-	Start string
-	End   string
+	After     string
+	Stations  []string
+	Legs      []scheduleLeg
+	Transfers []scheduleTransfer
 }
 
 func startWebServer(lines []Line, address string) error {
@@ -134,9 +116,7 @@ func newWebHandler(planner *Planner) (http.Handler, error) {
 func initialWebPageData(planner *Planner) webPageData {
 	data := webPageData{
 		Form: webForm{
-			Mode:           "depart",
-			Time:           time.Now().Format("15:04"),
-			AdvanceMinutes: 0,
+			Time: time.Now().Format("15:04"),
 		},
 	}
 	for lineIndex, line := range planner.Lines {
@@ -185,22 +165,10 @@ func submittedWebForm(r *http.Request, defaults webForm) (webForm, error) {
 	} else {
 		return form, fmt.Errorf("выберите станцию назначения")
 	}
-	if value := r.FormValue("mode"); value != "" {
-		form.Mode = value
-	} else {
-		return form, fmt.Errorf("выберите режим поездки")
-	}
 	if value := r.FormValue("time"); value != "" {
 		form.Time = value
 	} else {
 		return form, fmt.Errorf("укажите время поездки")
-	}
-	if value := r.FormValue("advanceMinutes"); value != "" {
-		advanceMinutes, err := strconv.Atoi(value)
-		if err != nil {
-			return form, fmt.Errorf("запас времени должен быть целым числом минут")
-		}
-		form.AdvanceMinutes = advanceMinutes
 	}
 	return form, nil
 }
@@ -221,27 +189,20 @@ func calculateWebRoute(planner *Planner, form webForm) (*webRoute, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	switch form.Mode {
-	case "depart":
-		steps, err := planner.FindRoute(start, destination, startMinute)
-		if err != nil {
-			return nil, err
-		}
-		return planner.makeWebRoute(steps, start, startMinute, LeaveNoEarlierThan, 0, 0), nil
-	case "arrive":
-		if form.AdvanceMinutes < 0 || form.AdvanceMinutes > 360 {
-			return nil, fmt.Errorf("запас времени должен быть от 0 до 360 минут")
-		}
-		deadline := startMinute - form.AdvanceMinutes
-		steps, latestStart, err := planner.FindLatestRoute(start, destination, deadline)
-		if err != nil {
-			return nil, err
-		}
-		return planner.makeWebRoute(steps, start, latestStart, ArriveAtStation, startMinute, form.AdvanceMinutes), nil
-	default:
-		return nil, fmt.Errorf("выберите режим прибытия или отправления")
+	steps, err := planner.FindPath(start, destination)
+	if err != nil {
+		return nil, err
 	}
+	path, err := planner.buildTimetablePath(steps, startMinute)
+	if err != nil {
+		return nil, err
+	}
+	return &webRoute{
+		After:     formatMinute(startMinute),
+		Stations:  path.Stations,
+		Legs:      path.Legs,
+		Transfers: path.Transfers,
+	}, nil
 }
 
 func selectedNode(planner *Planner, lineIndex int, value string) (int, error) {
@@ -261,74 +222,6 @@ func selectedNode(planner *Planner, lineIndex int, value string) (int, error) {
 		return 0, fmt.Errorf("станция не относится к выбранной ветке")
 	}
 	return nodeFor(planner, lineIndex, stationIndex), nil
-}
-
-func (p *Planner) makeWebRoute(
-	steps []JourneyStep,
-	start int,
-	startMinute int,
-	mode TravelMode,
-	targetMinute int,
-	advanceMinutes int,
-) *webRoute {
-	visits, hasLastTrain := p.buildVisits(steps, start, startMinute, mode)
-	result := &webRoute{LastTrainWarning: hasLastTrain}
-	if mode == ArriveAtStation {
-		deadline := targetMinute - advanceMinutes
-		result.Goal = fmt.Sprintf("Прибытие к %s с запасом %d мин: маршрут должен закончиться не позже %s.",
-			formatMinute(targetMinute), advanceMinutes, formatMinute(deadline))
-		result.StartInstruction = fmt.Sprintf("Будьте на начальной станции не позже %s.", formatMinute(startMinute))
-	} else {
-		result.Goal = fmt.Sprintf("Ищем маршрут с отправлением не раньше %s.", formatMinute(startMinute))
-	}
-	result.ExpectedArrival = formatMinute(routeArrivalMinute(steps))
-
-	for _, visit := range visits {
-		location := p.Locations[visit.Node]
-		station := p.Lines[location.LineIndex].Stations[location.StationIndex]
-		stop := webStop{Station: station.Title}
-		if visit.HasArrival {
-			stop.Arrival = formatWithEstimate(visit.Arrival, visit.ArrivalEstimated)
-		}
-		if visit.HasDeparture {
-			switch {
-			case visit.DepartureByWalk:
-				stop.Departure = "Начало пересадки " + formatMinute(visit.Departure)
-			case visit.DepartureEstimate:
-				stop.Departure = "~" + formatMinute(visit.Departure) + " (оценка)"
-			default:
-				stop.Departure = formatDeparture(visit.Train)
-				if visit.HasArrival && visit.Departure > visit.Arrival {
-					stop.Departure += fmt.Sprintf(" (ожидание %d мин)", visit.Departure-visit.Arrival)
-				}
-			}
-		}
-		result.Stops = append(result.Stops, stop)
-	}
-	for _, step := range steps {
-		if step.Kind == transferStep {
-			result.Transfers = append(result.Transfers, webTransfer{
-				From:  p.stationTitle(step.From),
-				To:    p.stationTitle(step.To),
-				Start: formatMinute(step.StartMinute),
-				End:   formatMinute(step.EndMinute),
-			})
-		}
-	}
-	if mode == LeaveNoEarlierThan && len(steps) > 0 && steps[0].Kind == rideStep &&
-		steps[0].From == start && steps[0].StartMinute > startMinute {
-		result.MissedDeparture = "На заданное время поезда нет; ближайший подходящий отправляется в " +
-			formatDeparture(steps[0].Train) + "."
-	}
-	return result
-}
-
-func formatWithEstimate(minute int, estimated bool) string {
-	prefix := ""
-	if estimated {
-		prefix = "~"
-	}
-	return prefix + formatMinute(minute)
 }
 
 func renderWebPage(pageTemplate *template.Template, w http.ResponseWriter, data webPageData) {

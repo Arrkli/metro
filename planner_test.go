@@ -14,15 +14,18 @@ func parseTestHTML(source string) (*html.Node, error) {
 	return html.Parse(strings.NewReader(source))
 }
 
-func TestFindRouteWithTransfer(t *testing.T) {
-	planner := newPlanner([]Line{
+func timetableTestPlanner() *Planner {
+	return newPlanner([]Line{
 		{
 			Title: "Первая линия",
 			Stations: []Station{
 				{
-					Title:     "Станція «A»",
-					PagePath:  "/a",
-					Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{{Minute: 8 * 60}}}},
+					Title:    "Станція «A»",
+					PagePath: "/a",
+					Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{
+						{Minute: 8 * 60},
+						{Minute: 8*60 + 10, LastTrain: true},
+					}}},
 				},
 				{
 					Title:        "Станція «B»",
@@ -35,77 +38,76 @@ func TestFindRouteWithTransfer(t *testing.T) {
 			Title: "Вторая линия",
 			Stations: []Station{
 				{
-					Title:     "Станція «C»",
-					PagePath:  "/c",
-					Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «D»", Departures: []Departure{{Minute: 8*60 + 10}}}},
+					Title:    "Станція «C»",
+					PagePath: "/c",
+					Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «D»", Departures: []Departure{
+						{Minute: 8*60 + 10},
+						{Minute: 8*60 + 20},
+					}}},
 				},
 				{Title: "Станція «D»", PagePath: "/d"},
 			},
 		},
 	})
+}
 
-	steps, err := planner.FindRoute(0, 3, 7*60+59)
+func TestFindPathIncludesTransfersAndBuildsTimetableLegs(t *testing.T) {
+	planner := timetableTestPlanner()
+	steps, err := planner.FindPath(0, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(steps) != 3 {
-		t.Fatalf("got %d route steps, want 3", len(steps))
+		t.Fatalf("got %d path steps, want 3", len(steps))
 	}
-	if steps[0].StartMinute != 8*60 || steps[0].EndMinute != 8*60+2 {
-		t.Fatalf("first ride = %02d:%02d-%02d:%02d, want 08:00-08:02",
-			steps[0].StartMinute/60, steps[0].StartMinute%60,
-			steps[0].EndMinute/60, steps[0].EndMinute%60)
+	if steps[1].Kind != transferStep {
+		t.Fatalf("middle path step = %+v, want a transfer", steps[1])
 	}
-	if steps[1].Kind != transferStep || steps[1].EndMinute != 8*60+7 {
-		t.Fatalf("transfer step = %+v, want arrival at 08:07", steps[1])
-	}
-	if steps[2].StartMinute != 8*60+10 || steps[2].EndMinute != 8*60+12 {
-		t.Fatalf("second ride = %+v, want 08:10-08:12", steps[2])
-	}
-}
 
-func TestFindRouteUsesNextDepartureWhenTimeMissed(t *testing.T) {
-	planner := newPlanner([]Line{{
-		Title: "Линия",
-		Stations: []Station{
-			{
-				Title:     "Станція «A»",
-				PagePath:  "/a",
-				Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{{Minute: 8 * 60}, {Minute: 8*60 + 10}}}},
-			},
-			{Title: "Станція «B»", PagePath: "/b"},
-		},
-	}})
-
-	steps, err := planner.FindRoute(0, 1, 8*60+1)
+	path, err := planner.buildTimetablePath(steps, 7*60+59)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(steps) != 1 || steps[0].StartMinute != 8*60+10 {
-		t.Fatalf("got route steps %+v, want next departure at 08:10", steps)
+	if strings.Join(path.Stations, " → ") != "Станція «A» → Станція «B» → Станція «C» → Станція «D»" {
+		t.Fatalf("path stations = %v", path.Stations)
+	}
+	if len(path.Legs) != 2 || len(path.Transfers) != 1 {
+		t.Fatalf("built timetable path = %+v", path)
+	}
+	if strings.Join(path.Legs[0].Departures, ", ") != "08:00, 08:10*" ||
+		strings.Join(path.Legs[1].Departures, ", ") != "08:10, 08:20" {
+		t.Fatalf("departure times do not match the schedules: %+v", path.Legs)
+	}
+	if path.Transfers[0] != (scheduleTransfer{From: "Станція «B»", To: "Станція «C»"}) {
+		t.Fatalf("transfer = %+v", path.Transfers[0])
 	}
 }
 
-func TestFindLatestRouteMeetsDeadlineWithBuffer(t *testing.T) {
-	planner := newPlanner([]Line{{
-		Title: "Линия",
-		Stations: []Station{
-			{
-				Title:     "Станція «A»",
-				PagePath:  "/a",
-				Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{{Minute: 8 * 60}}}},
+func TestFindPathPrefersFewerTransfersOverShorterPath(t *testing.T) {
+	planner := newPlanner([]Line{
+		{
+			Title: "Прямая линия",
+			Stations: []Station{
+				{Title: "A", PagePath: "/a", TransferPath: []string{"/a-shortcut"}},
+				{Title: "M", PagePath: "/m"},
+				{Title: "D", PagePath: "/d", TransferPath: []string{"/d-shortcut"}},
 			},
-			{Title: "Станція «B»", PagePath: "/b"},
 		},
-	}})
+		{
+			Title: "Линия с пересадками",
+			Stations: []Station{
+				{Title: "A2", PagePath: "/a-shortcut"},
+				{Title: "D2", PagePath: "/d-shortcut"},
+			},
+		},
+	})
 
-	steps, latestStart, err := planner.FindLatestRoute(0, 1, 8*60+5)
+	steps, err := planner.FindPath(0, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if latestStart != 8*60 || routeArrivalMinute(steps) != 8*60+2 {
-		t.Fatalf("latest start=%s arrival=%s, want 08:00 and 08:02",
-			formatMinute(latestStart), formatMinute(routeArrivalMinute(steps)))
+	if len(steps) != 2 || steps[0].Kind != rideStep || steps[1].Kind != rideStep {
+		t.Fatalf("path = %+v, want direct two-station ride without transfers", steps)
 	}
 }
 
@@ -127,19 +129,8 @@ func TestParseTableReadsMinutesAndLastTrainMarker(t *testing.T) {
 	}
 }
 
-func TestWebRouteFormRendersArrivalDeadlineAndBuffer(t *testing.T) {
-	planner := newPlanner([]Line{{
-		Title: "Линия",
-		Stations: []Station{
-			{
-				Title:     "Станція «A»",
-				PagePath:  "/a",
-				Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{{Minute: 8 * 60}}}},
-			},
-			{Title: "Станція «B»", PagePath: "/b"},
-		},
-	}})
-	handler, err := newWebHandler(planner)
+func TestWebRouteShowsExactDeparturesWithoutEstimatedArrival(t *testing.T) {
+	handler, err := newWebHandler(timetableTestPlanner())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,73 +140,63 @@ func TestWebRouteFormRendersArrivalDeadlineAndBuffer(t *testing.T) {
 	if getResponse.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", getResponse.Code)
 	}
-	if !strings.Contains(getResponse.Body.String(), `id="startBranch"`) ||
-		!strings.Contains(getResponse.Body.String(), "Приехать к указанному времени") ||
-		!strings.Contains(getResponse.Body.String(), `data-server-rendered="yes"`) {
-		t.Fatalf("GET / did not render the route form:\n%s", getResponse.Body.String())
+	if !strings.Contains(getResponse.Body.String(), `id="time" name="time" type="time"`) ||
+		strings.Contains(getResponse.Body.String(), `name="transferMinutes"`) ||
+		strings.Contains(getResponse.Body.String(), `name="advanceMinutes"`) {
+		t.Fatalf("GET / did not render the schedule-only form:\n%s", getResponse.Body.String())
 	}
 
 	form := url.Values{
 		"startBranch":        {"0"},
 		"startStation":       {"0:0"},
-		"destinationBranch":  {"0"},
-		"destinationStation": {"0:1"},
-		"mode":               {"arrive"},
-		"time":               {"08:10"},
-		"advanceMinutes":     {"5"},
+		"destinationBranch":  {"1"},
+		"destinationStation": {"1:1"},
+		"time":               {"07:59"},
 	}
-	postResponse := httptest.NewRecorder()
 	postRequest := httptest.NewRequest(http.MethodPost, "/route", strings.NewReader(form.Encode()))
 	postRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postResponse := httptest.NewRecorder()
 	handler.ServeHTTP(postResponse, postRequest)
 	if postResponse.Code != http.StatusOK {
 		t.Fatalf("POST /route status = %d, want 200:\n%s", postResponse.Code, postResponse.Body.String())
 	}
-	for _, expected := range []string{"не позже 08:05", "не позже 08:00", "Ожидаемое прибытие:", "08:02"} {
+	for _, expected := range []string{
+		"08:00, 08:10*",
+		"08:10, 08:20",
+		"не рассчитываются",
+		"без проверки времени",
+	} {
 		if !strings.Contains(postResponse.Body.String(), expected) {
-			t.Errorf("route response does not contain %q:\n%s", expected, postResponse.Body.String())
+			t.Errorf("schedule response does not contain %q:\n%s", expected, postResponse.Body.String())
+		}
+	}
+	for _, forbidden := range []string{"Ожидаемое прибытие", "прибытие ~", "08:02"} {
+		if strings.Contains(postResponse.Body.String(), forbidden) {
+			t.Errorf("schedule response contains estimated value %q:\n%s", forbidden, postResponse.Body.String())
 		}
 	}
 }
 
-func TestPrintRouteShowsTransferAndEstimatedTimes(t *testing.T) {
-	planner := newPlanner([]Line{
-		{
-			Title: "Первая линия",
-			Stations: []Station{
-				{
-					Title:     "Станція «A»",
-					PagePath:  "/a",
-					Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «B»", Departures: []Departure{{Minute: 8 * 60}}}},
-				},
-				{Title: "Станція «B»", PagePath: "/b", TransferPath: []string{"/c"}},
-			},
-		},
-		{
-			Title: "Вторая линия",
-			Stations: []Station{
-				{Title: "Станція «C»", PagePath: "/c", Schedules: []Schedule{{Direction: "В НАПРЯМКУ СТАНЦІЇ «D»", Departures: []Departure{{Minute: 8*60 + 10}}}}},
-				{Title: "Станція «D»", PagePath: "/d"},
-			},
-		},
-	})
-	steps, err := planner.FindRoute(0, 3, 7*60+59)
+func TestPrintTimetablePathDoesNotEstimateTravelTimes(t *testing.T) {
+	planner := timetableTestPlanner()
+	steps, err := planner.FindPath(0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := planner.buildTimetablePath(steps, 7*60+59)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var output strings.Builder
-	planner.printRoute(&output, steps, 0, 3, 7*60+59, LeaveNoEarlierThan)
-	for _, expected := range []string{
-		"отправится в 08:00",
-		"Станція «B»",
-		"начало пересадки 08:02",
-		"Станція «C»",
-		"отправление поезда 08:10",
-		"Пересадка: Станція «B» → Станція «C» (~5 мин, 08:02–08:07)",
-		"Ожидаемое прибытие: ~08:12",
-	} {
+	planner.printTimetablePath(&output, path)
+	for _, expected := range []string{"08:00, 08:10*", "08:10, 08:20", "Время прибытия и успеваемость пересадок не рассчитываются"} {
 		if !strings.Contains(output.String(), expected) {
-			t.Errorf("output does not contain %q:\n%s", expected, output.String())
+			t.Errorf("CLI output does not contain %q:\n%s", expected, output.String())
+		}
+	}
+	for _, forbidden := range []string{"Ожидаемое прибытие", "08:02", "08:07", "08:12"} {
+		if strings.Contains(output.String(), forbidden) {
+			t.Errorf("CLI output contains estimated time %q:\n%s", forbidden, output.String())
 		}
 	}
 }

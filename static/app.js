@@ -1,7 +1,5 @@
 "use strict";
 
-const minutesBetweenStations = 2;
-const minutesForTransfer = 5;
 const form = document.getElementById("routeForm");
 const statusMessage = document.getElementById("status");
 const result = document.getElementById("result");
@@ -9,12 +7,10 @@ const startBranch = document.getElementById("startBranch");
 const startStation = document.getElementById("startStation");
 const destinationBranch = document.getElementById("destinationBranch");
 const destinationStation = document.getElementById("destinationStation");
-const advanceField = document.getElementById("advanceField");
-const advanceInput = document.getElementById("advanceMinutes");
 const submitButton = document.getElementById("submitButton");
 let network;
 
-class NoRouteError extends Error {}
+const scheduledDeparturesToShow = 5;
 
 function stationName(title) {
   return title.replace(/^Станція\s+/, "").trim();
@@ -112,66 +108,48 @@ function stationValue(select) {
     node.lineIndex === lineIndex && node.stationIndex === stationIndex);
 }
 
-function nextDeparture(departures, notBefore) {
-  return departures.find((departure) => departure.minute >= notBefore) || null;
-}
-
-function findRoute(start, destination, startMinute) {
+function findPath(start, destination) {
   const distances = Array(network.nodes.length).fill(Infinity);
   const previous = Array(network.nodes.length).fill(null);
   const visited = Array(network.nodes.length).fill(false);
-  distances[start] = startMinute;
-  const queue = [{ node: start, time: startMinute }];
+  const queue = [{ node: start, cost: 0 }];
+  const transferCost = network.nodes.length + 1;
+  distances[start] = 0;
 
   while (queue.length > 0) {
-    queue.sort((a, b) => a.time - b.time);
+    queue.sort((a, b) => a.cost - b.cost);
     const current = queue.shift();
-    if (visited[current.node] || current.time !== distances[current.node]) continue;
+    if (visited[current.node] || current.cost !== distances[current.node]) continue;
     if (current.node === destination) break;
     visited[current.node] = true;
 
     for (const next of network.transfers[current.node]) {
-      relax(current.node, next, {
+      relaxPath({
         kind: "transfer",
         from: current.node,
         to: next,
-        startMinute: current.time,
-        endMinute: current.time + minutesForTransfer,
-      }, current.time + minutesForTransfer, distances, previous, queue);
+      }, current.cost + transferCost, distances, previous, queue);
     }
 
     const { lineIndex, stationIndex } = network.nodes[current.node];
     const line = network.lines[lineIndex];
-    const station = line.stations[stationIndex];
-    for (const schedule of station.schedules || []) {
-      const direction = lineDirection(line, stationIndex, schedule.direction);
-      if (direction === 0) continue;
-      const departure = nextDeparture(schedule.departures || [], current.time);
-      if (!departure) continue;
-      for (let targetIndex = stationIndex + direction;
-        targetIndex >= 0 && targetIndex < line.stations.length;
-        targetIndex += direction) {
-        const to = network.nodes.findIndex((node) =>
-          node.lineIndex === lineIndex && node.stationIndex === targetIndex);
-        const arrival = departure.minute + Math.abs(targetIndex - stationIndex) * minutesBetweenStations;
-        relax(current.node, to, {
-          kind: "ride",
-          from: current.node,
-          to,
-          lineIndex,
-          fromIndex: stationIndex,
-          toIndex: targetIndex,
-          direction,
-          startMinute: departure.minute,
-          endMinute: arrival,
-          train: departure,
-        }, arrival, distances, previous, queue);
-      }
+    for (const direction of [-1, 1]) {
+      const nextStation = stationIndex + direction;
+      if (nextStation < 0 || nextStation >= line.stations.length) continue;
+      const to = network.nodes.findIndex((node) =>
+        node.lineIndex === lineIndex && node.stationIndex === nextStation);
+      relaxPath({
+        kind: "ride",
+        from: current.node,
+        to,
+        lineIndex,
+        direction,
+      }, current.cost + 1, distances, previous, queue);
     }
   }
 
   if (!Number.isFinite(distances[destination])) {
-    throw new NoRouteError(`Не удалось найти маршрут с отправлением не раньше ${formatMinute(startMinute)}. Возможно, поезда на сегодня уже не ходят.`);
+    throw new Error("Не найден путь между выбранными станциями.");
   }
   const steps = [];
   for (let node = destination; node !== start;) {
@@ -184,99 +162,60 @@ function findRoute(start, destination, startMinute) {
   return steps;
 }
 
-function relax(from, to, step, arrival, distances, previous, queue) {
-  if (arrival >= distances[to]) return;
-  distances[to] = arrival;
-  previous[to] = { ...step, from };
-  queue.push({ node: to, time: arrival });
-}
-
-function routeArrival(steps) {
-  return steps.length ? steps[steps.length - 1].endMinute : 0;
-}
-
-function findLatestRoute(start, destination, deadline) {
-  if (deadline < 0) {
-    throw new Error("Время прибытия с указанным запасом оказалось раньше полуночи.");
-  }
-  let steps = findRoute(start, destination, 0);
-  if (routeArrival(steps) > deadline) {
-    throw new Error(`Даже самый ранний маршрут прибывает позже ${formatMinute(deadline)}.`);
-  }
-
-  let bestStart = 0;
-  let low = 0;
-  let high = deadline;
-  while (low <= high) {
-    const middle = low + Math.floor((high - low) / 2);
-    try {
-      const candidate = findRoute(start, destination, middle);
-      if (routeArrival(candidate) <= deadline) {
-        bestStart = middle;
-        steps = candidate;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    } catch (error) {
-      if (!(error instanceof NoRouteError)) throw error;
-      high = middle - 1;
-    }
-  }
-  return { steps, startMinute: bestStart };
-}
-
-function formatMinute(minute) {
-  const dayOffset = Math.floor(minute / 1440);
-  const clockMinute = ((minute % 1440) + 1440) % 1440;
-  const formatted = `${String(Math.floor(clockMinute / 60)).padStart(2, "0")}:${String(clockMinute % 60).padStart(2, "0")}`;
-  return dayOffset > 0 ? `${formatted} (+${dayOffset} день)` : formatted;
+function relaxPath(step, cost, distances, previous, queue) {
+  if (cost >= distances[step.to]) return;
+  distances[step.to] = cost;
+  previous[step.to] = step;
+  queue.push({ node: step.to, cost });
 }
 
 function stationTitle(node) {
   return network.nodes[node].station.title;
 }
 
-function buildVisits(steps, start, startMinute, arriving) {
-  const visits = [{ node: start }];
-  if (arriving) Object.assign(visits[0], { arrival: startMinute, hasArrival: true });
-  let hasLastTrain = false;
-
-  for (const step of steps) {
-    const current = visits[visits.length - 1];
+function buildTimetablePath(steps, notBefore) {
+  const path = { stations: [], legs: [], transfers: [] };
+  for (let index = 0; index < steps.length;) {
+    const step = steps[index];
+    if (path.stations.length === 0) path.stations.push(stationTitle(step.from));
     if (step.kind === "transfer") {
-      Object.assign(current, { departure: step.startMinute, hasDeparture: true, departureByWalk: true });
-      visits.push({
-        node: step.to,
-        arrival: step.endMinute,
-        hasArrival: true,
-        arrivalEstimated: true,
-      });
+      path.transfers.push({ from: stationTitle(step.from), to: stationTitle(step.to) });
+      path.stations.push(stationTitle(step.to));
+      index++;
       continue;
     }
 
-    Object.assign(current, {
-      departure: step.startMinute,
-      hasDeparture: true,
-      departureByWalk: false,
-      train: step.train,
-    });
-    for (let stationIndex = step.fromIndex + step.direction;; stationIndex += step.direction) {
-      const node = network.nodes.findIndex((item) =>
-        item.lineIndex === step.lineIndex && item.stationIndex === stationIndex);
-      const arrival = step.startMinute + Math.abs(stationIndex - step.fromIndex) * minutesBetweenStations;
-      const visit = { node, arrival, hasArrival: true, arrivalEstimated: true };
-      if (stationIndex !== step.toIndex) {
-        visit.departure = arrival;
-        visit.hasDeparture = true;
-        visit.departureEstimate = true;
-      }
-      visits.push(visit);
-      if (stationIndex === step.toIndex) break;
+    const from = network.nodes[step.from];
+    const line = network.lines[step.lineIndex];
+    const leg = {
+      from: stationTitle(step.from),
+      to: "",
+      direction: "",
+      stations: [stationTitle(step.from)],
+      departures: [],
+    };
+    while (index < steps.length && steps[index].kind === "ride" &&
+        steps[index].lineIndex === step.lineIndex && steps[index].direction === step.direction) {
+      leg.to = stationTitle(steps[index].to);
+      leg.stations.push(leg.to);
+      path.stations.push(leg.to);
+      index++;
     }
-    if (step.train.lastTrain) hasLastTrain = true;
+
+    const station = line.stations[from.stationIndex];
+    const schedule = (station.schedules || []).find((item) =>
+      lineDirection(line, from.stationIndex, item.direction) === step.direction);
+    if (!schedule) {
+      throw new Error(`В расписании станции «${station.title}» нет нужного направления.`);
+    }
+    leg.direction = schedule.direction;
+    leg.departures = (schedule.departures || [])
+      .filter((departure) => departure.minute >= notBefore)
+      .slice(0, scheduledDeparturesToShow)
+      .map(formatDeparture);
+    path.legs.push(leg);
   }
-  return { visits, hasLastTrain };
+  return path;
 }
 
 function appendText(parent, tag, text, className) {
@@ -287,66 +226,43 @@ function appendText(parent, tag, text, className) {
   return element;
 }
 
-function renderRoute(steps, start, startMinute, mode, requestedMinute, advanceMinutes) {
-  const { visits, hasLastTrain } = buildVisits(steps, start, startMinute, mode === "arrive");
+function renderRoute(path, notBefore) {
   result.replaceChildren();
   result.hidden = false;
   appendText(result, "h2", "Ваш маршрут");
   const summary = document.createElement("div");
   summary.className = "summary";
   result.append(summary);
+  appendText(summary, "p", `Показаны ближайшие отправления из расписания после ${notBefore}.`);
+  appendText(summary, "p", "Путь выбран по минимальному числу пересадок, затем по числу станций.");
+  appendText(summary, "p",
+    "Время прибытия и возможность успеть на пересадку не рассчитываются: этих данных нет в расписании.",
+    "warning");
 
-  if (mode === "arrive") {
-    const deadline = requestedMinute - advanceMinutes;
-    appendText(summary, "p",
-      `Прибытие к ${formatMinute(requestedMinute)} с запасом ${advanceMinutes} мин: маршрут должен закончиться не позже ${formatMinute(deadline)}.`);
-    appendText(summary, "p", `Будьте на начальной станции не позже ${formatMinute(startMinute)}.`);
-  } else {
-    appendText(summary, "p", `Ищем маршрут с отправлением не раньше ${formatMinute(startMinute)}.`);
+  appendText(result, "h3", "Станции по маршруту");
+  appendText(result, "p", path.stations.join(" → "));
+  appendText(result, "h3", "Отправления по участкам");
+  for (const leg of path.legs) {
+    const section = document.createElement("div");
+    section.className = "transfer";
+    appendText(section, "p", `${leg.from} → ${leg.to}`);
+    appendText(section, "p", `Направление: ${leg.direction}`);
+    appendText(section, "p", `Станции: ${leg.stations.join(" → ")}`);
+    appendText(section, "p", `Ближайшие отправления: ${
+      leg.departures.length ? leg.departures.join(", ") : "после выбранного времени отправлений нет"
+    }`);
+    result.append(section);
   }
-  appendText(summary, "p", `Ожидаемое прибытие: ~${formatMinute(routeArrival(steps))}`);
 
-  if (mode === "depart" && steps.length && steps[0].kind === "ride" &&
-      steps[0].from === start && steps[0].startMinute > startMinute) {
-    appendText(summary, "p", `На заданное время поезда нет; ближайший подходящий отправляется в ${formatDeparture(steps[0].train)}.`, "warning");
-  }
-
-  const table = document.createElement("table");
-  const head = table.createTHead().insertRow();
-  for (const title of ["Станция", "Прибытие", "Отправление"]) {
-    appendText(head, "th", title);
-  }
-  const body = table.createTBody();
-  for (const visit of visits) {
-    const row = body.insertRow();
-    appendText(row, "td", stationTitle(visit.node));
-    appendText(row, "td", visit.hasArrival ?
-      `${visit.arrivalEstimated ? "~" : ""}${formatMinute(visit.arrival)}` : "—");
-    let departure = "—";
-    if (visit.hasDeparture) {
-      if (visit.departureByWalk) departure = `Начало пересадки ${formatMinute(visit.departure)}`;
-      else if (visit.departureEstimate) departure = `~${formatMinute(visit.departure)} (оценка)`;
-      else {
-        departure = formatDeparture(visit.train);
-        if (visit.hasArrival && visit.departure > visit.arrival) {
-          departure += ` (ожидание ${visit.departure - visit.arrival} мин)`;
-        }
-      }
-    }
-    appendText(row, "td", departure);
-  }
-  result.append(table);
-
-  for (const step of steps) {
-    if (step.kind === "transfer") {
-      appendText(result, "div",
-        `Пересадка: ${stationTitle(step.from)} → ${stationTitle(step.to)}; ${formatMinute(step.startMinute)}–${formatMinute(step.endMinute)} (около 5 минут).`,
-        "transfer");
+  if (path.transfers.length) {
+    appendText(result, "h3", "Пересадки по схеме (без проверки времени)");
+    for (const transfer of path.transfers) {
+      appendText(result, "div", `${transfer.from} → ${transfer.to}`, "transfer");
     }
   }
-  if (hasLastTrain) {
-    appendText(result, "p", "* Последний поезд: входы на станции закрываются в 22:00, приходите заранее.", "warning");
-  }
+  appendText(result, "p",
+    "Отправления приведены отдельно для каждого участка. Их соответствие одному непрерывному маршруту не проверяется.",
+    "note");
 }
 
 function formatDeparture(departure) {
@@ -364,12 +280,6 @@ function showError(message) {
   statusMessage.className = "status error";
 }
 
-form.addEventListener("change", (event) => {
-  if (event.target.name === "mode") {
-    advanceField.hidden = event.target.value !== "arrive";
-  }
-});
-
 startBranch.addEventListener("change", () => filterStations(startBranch, startStation));
 destinationBranch.addEventListener("change", () => filterStations(destinationBranch, destinationStation));
 
@@ -379,22 +289,9 @@ form.addEventListener("submit", (event) => {
     const start = stationValue(startStation);
     const destination = stationValue(destinationStation);
     if (start === destination) throw new Error("Выберите разные станции отправления и назначения.");
-    const inputMinute = parseTime(document.getElementById("time").value);
-    const mode = form.elements.mode.value;
-    const advanceMinutes = Number(advanceInput.value || 0);
-    let steps;
-    let startMinute = inputMinute;
-    if (mode === "arrive") {
-      if (!Number.isInteger(advanceMinutes) || advanceMinutes < 0 || advanceMinutes > 360) {
-        throw new Error("Запас времени должен быть от 0 до 360 минут.");
-      }
-      const latest = findLatestRoute(start, destination, inputMinute - advanceMinutes);
-      steps = latest.steps;
-      startMinute = latest.startMinute;
-    } else {
-      steps = findRoute(start, destination, inputMinute);
-    }
-    renderRoute(steps, start, startMinute, mode, inputMinute, advanceMinutes);
+    const notBefore = document.getElementById("time").value;
+    const path = buildTimetablePath(findPath(start, destination), parseTime(notBefore));
+    renderRoute(path, notBefore);
     statusMessage.textContent = "";
     statusMessage.className = "status";
   } catch (error) {

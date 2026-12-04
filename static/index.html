@@ -11,7 +11,7 @@
 <body>
   <main>
     <h1>Маршрут Харьковского метро</h1>
-    <p class="intro">Выберите станции и время поездки — сервис построит маршрут с учётом расписания и пересадок.</p>
+    <p class="intro">Выберите станции — сервис покажет путь по схеме и ближайшие отправления из расписания.</p>
 
     <section class="card">
       <form id="routeForm">
@@ -34,29 +34,20 @@
           </div>
         </div>
 
-        <div class="mode">
-          <label><input type="radio" name="mode" value="depart" checked> Выехать не раньше указанного времени</label>
-          <label><input type="radio" name="mode" value="arrive"> Приехать к указанному времени</label>
-        </div>
-
         <div class="time-grid">
           <div class="field">
-            <label for="time">Время</label>
+            <label for="time">Показывать отправления не раньше</label>
             <input id="time" type="time" required>
           </div>
-          <div class="field" id="advanceField" hidden>
-            <label for="advanceMinutes">Приехать заранее (минут)</label>
-            <input id="advanceMinutes" type="number" min="0" max="360" value="0">
-          </div>
         </div>
-        <p class="note">При выборе прибытия к указанному времени запас вычитается из целевого времени. Например, к 18:00 с запасом 10 минут — значит приехать не позже 17:50.</p>
+        <p class="note">Путь выбирается по минимальному числу пересадок, затем по числу станций. Время в пути и успеваемость пересадок не оцениваются.</p>
         <button id="submitButton" type="submit" disabled>Построить маршрут</button>
       </form>
     </section>
 
     <p id="status" class="status" role="status" aria-live="polite">Загружаем расписание…</p>
     <section id="result" class="card" aria-live="polite" hidden></section>
-    <p class="note footer-note">Расписание загружается из опубликованных данных. Время между соседними станциями расчётное: заложено 2 минуты на перегон и 5 минут на пересадку; стоянки не учитываются.</p>
+    <p class="note footer-note">Время прибытия и соответствие отправлений на разных участках одному поезду в источнике не указаны. Отправления показаны отдельно по расписанию каждой станции.</p>
   </main>
 </body>
 </html>

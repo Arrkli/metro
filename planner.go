@@ -10,8 +10,7 @@ import (
 )
 
 const (
-	minutesBetweenStations = 2
-	minutesForTransfer     = 5
+	scheduledDeparturesToShow = 5
 )
 
 type Departure struct {
@@ -36,29 +35,17 @@ type Line struct {
 	Stations []Station `json:"stations"`
 }
 
-type TravelMode int
-
-const (
-	ArriveAtStation TravelMode = iota + 1
-	LeaveNoEarlierThan
-)
-
 type Location struct {
 	LineIndex    int
 	StationIndex int
 }
 
-type JourneyStep struct {
-	Kind        stepKind
-	From        int
-	To          int
-	LineIndex   int
-	FromIndex   int
-	ToIndex     int
-	Direction   int
-	StartMinute int
-	EndMinute   int
-	Train       Departure
+type PathStep struct {
+	Kind      stepKind
+	From      int
+	To        int
+	LineIndex int
+	Direction int
 }
 
 type stepKind int
@@ -68,42 +55,40 @@ const (
 	transferStep
 )
 
-type rideOption struct {
-	To        int
-	LineIndex int
-	FromIndex int
-	ToIndex   int
-	Direction int
-	Schedule  Schedule
-}
-
 type Planner struct {
 	Lines     []Line
 	Locations []Location
 	Transfers map[int][]int
 }
 
-type stationVisit struct {
-	Node              int
-	Arrival           int
-	HasArrival        bool
-	ArrivalEstimated  bool
-	Departure         int
-	HasDeparture      bool
-	DepartureEstimate bool
-	DepartureByWalk   bool
-	Train             Departure
+type scheduleLeg struct {
+	From       string
+	To         string
+	Direction  string
+	Stations   []string
+	Departures []string
+}
+
+type scheduleTransfer struct {
+	From string
+	To   string
+}
+
+type schedulePath struct {
+	Stations  []string
+	Legs      []scheduleLeg
+	Transfers []scheduleTransfer
 }
 
 type queueItem struct {
 	Node int
-	Time int
+	Cost int
 }
 
 type priorityQueue []*queueItem
 
 func (q priorityQueue) Len() int           { return len(q) }
-func (q priorityQueue) Less(i, j int) bool { return q[i].Time < q[j].Time }
+func (q priorityQueue) Less(i, j int) bool { return q[i].Cost < q[j].Cost }
 func (q priorityQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
 func (q *priorityQueue) Push(value any) {
 	item := value.(*queueItem)
@@ -124,7 +109,7 @@ func runPlanner(lines []Line, input io.Reader, output io.Writer) error {
 	}
 
 	scanner := bufio.NewScanner(input)
-	fmt.Fprintln(output, "\nВыберите станцию отправления и назначения:")
+	fmt.Fprintln(output, "\nВыберите станции отправления и назначения:")
 	for node, location := range planner.Locations {
 		station := lines[location.LineIndex].Stations[location.StationIndex]
 		fmt.Fprintf(output, "%2d) %s — %s\n", node+1, lines[location.LineIndex].Title, station.Title)
@@ -144,22 +129,20 @@ func runPlanner(lines []Line, input io.Reader, output io.Writer) error {
 		return fmt.Errorf("станции отправления и назначения совпадают")
 	}
 
-	mode, err := readChoice(scanner, output,
-		"Время задаётся как 1 — прибытие на начальную станцию, 2 — желаемое время отправления: ", 2)
-	if err != nil {
-		return err
-	}
-	startMinute, err := readClock(scanner, output, "Введите время в формате ЧЧ:ММ: ")
+	startMinute, err := readClock(scanner, output, "Показывать отправления не раньше (ЧЧ:ММ): ")
 	if err != nil {
 		return err
 	}
 
-	steps, err := planner.FindRoute(start, destination, startMinute)
+	steps, err := planner.FindPath(start, destination)
 	if err != nil {
 		return err
 	}
-	modeValue := TravelMode(mode)
-	planner.printRoute(output, steps, start, destination, startMinute, modeValue)
+	path, err := planner.buildTimetablePath(steps, startMinute)
+	if err != nil {
+		return err
+	}
+	planner.printTimetablePath(output, path)
 	return nil
 }
 
@@ -196,7 +179,7 @@ func newPlanner(lines []Line) *Planner {
 	return planner
 }
 
-func (p *Planner) FindRoute(start, destination, startMinute int) ([]JourneyStep, error) {
+func (p *Planner) FindPath(start, destination int) ([]PathStep, error) {
 	if start < 0 || start >= len(p.Locations) || destination < 0 || destination >= len(p.Locations) {
 		return nil, fmt.Errorf("номер станции вне диапазона")
 	}
@@ -206,18 +189,19 @@ func (p *Planner) FindRoute(start, destination, startMinute int) ([]JourneyStep,
 
 	distances := make([]int, len(p.Locations))
 	visited := make([]bool, len(p.Locations))
-	previous := make([]JourneyStep, len(p.Locations))
+	previous := make([]PathStep, len(p.Locations))
 	hasPrevious := make([]bool, len(p.Locations))
 	for node := range distances {
 		distances[node] = int(^uint(0) >> 1)
 	}
-	distances[start] = startMinute
+	distances[start] = 0
 
-	queue := priorityQueue{&queueItem{Node: start, Time: startMinute}}
+	queue := priorityQueue{&queueItem{Node: start, Cost: 0}}
 	heap.Init(&queue)
+	transferCost := len(p.Locations) + 1
 	for queue.Len() > 0 {
 		current := heap.Pop(&queue).(*queueItem)
-		if visited[current.Node] || current.Time != distances[current.Node] {
+		if visited[current.Node] || current.Cost != distances[current.Node] {
 			continue
 		}
 		if current.Node == destination {
@@ -226,44 +210,34 @@ func (p *Planner) FindRoute(start, destination, startMinute int) ([]JourneyStep,
 		visited[current.Node] = true
 
 		for _, next := range p.Transfers[current.Node] {
-			arrival := current.Time + minutesForTransfer
-			p.relax(next, JourneyStep{
-				Kind:        transferStep,
-				From:        current.Node,
-				To:          next,
-				StartMinute: current.Time,
-				EndMinute:   arrival,
-			}, arrival, distances, previous, hasPrevious, &queue)
+			step := PathStep{Kind: transferStep, From: current.Node, To: next}
+			p.relaxPath(step, current.Cost+transferCost, distances, previous, hasPrevious, &queue)
 		}
 
-		for _, option := range p.rideOptions(current.Node) {
-			departure, ok := nextDeparture(option.Schedule.Departures, current.Time)
-			if !ok {
+		location := p.Locations[current.Node]
+		line := p.Lines[location.LineIndex]
+		for _, direction := range []int{-1, 1} {
+			nextStation := location.StationIndex + direction
+			if nextStation < 0 || nextStation >= len(line.Stations) {
 				continue
 			}
-			travelMinutes := abs(option.ToIndex-option.FromIndex) * minutesBetweenStations
-			arrival := departure.Minute + travelMinutes
-			p.relax(option.To, JourneyStep{
-				Kind:        rideStep,
-				From:        current.Node,
-				To:          option.To,
-				LineIndex:   option.LineIndex,
-				FromIndex:   option.FromIndex,
-				ToIndex:     option.ToIndex,
-				Direction:   option.Direction,
-				StartMinute: departure.Minute,
-				EndMinute:   arrival,
-				Train:       departure,
-			}, arrival, distances, previous, hasPrevious, &queue)
+			next := nodeFor(p, location.LineIndex, nextStation)
+			step := PathStep{
+				Kind:      rideStep,
+				From:      current.Node,
+				To:        next,
+				LineIndex: location.LineIndex,
+				Direction: direction,
+			}
+			p.relaxPath(step, current.Cost+1, distances, previous, hasPrevious, &queue)
 		}
 	}
 
 	if distances[destination] == int(^uint(0)>>1) {
-		return nil, fmt.Errorf("не удалось найти маршрут с отправлением не раньше %s; возможно, поезда на сегодня уже не ходят",
-			formatMinute(startMinute))
+		return nil, fmt.Errorf("не найден путь между выбранными станциями")
 	}
 
-	var steps []JourneyStep
+	var steps []PathStep
 	for node := destination; node != start; {
 		if !hasPrevious[node] {
 			return nil, fmt.Errorf("не удалось восстановить найденный маршрут")
@@ -278,209 +252,97 @@ func (p *Planner) FindRoute(start, destination, startMinute int) ([]JourneyStep,
 	return steps, nil
 }
 
-func (p *Planner) FindLatestRoute(start, destination, deadline int) ([]JourneyStep, int, error) {
-	if deadline < 0 {
-		return nil, 0, fmt.Errorf("время прибытия с указанным запасом оказалось раньше полуночи")
-	}
-	bestSteps, err := p.FindRoute(start, destination, 0)
-	if err != nil {
-		return nil, 0, err
-	}
-	if routeArrivalMinute(bestSteps) > deadline {
-		return nil, 0, fmt.Errorf("даже самый ранний маршрут прибывает позже %s", formatMinute(deadline))
-	}
-
-	bestStart := 0
-	low, high := 0, deadline
-	for low <= high {
-		middle := low + (high-low)/2
-		steps, err := p.FindRoute(start, destination, middle)
-		if err == nil && routeArrivalMinute(steps) <= deadline {
-			bestStart = middle
-			bestSteps = steps
-			low = middle + 1
-		} else {
-			high = middle - 1
-		}
-	}
-	return bestSteps, bestStart, nil
-}
-
-func routeArrivalMinute(steps []JourneyStep) int {
-	if len(steps) == 0 {
-		return 0
-	}
-	return steps[len(steps)-1].EndMinute
-}
-
-func (p *Planner) relax(
-	next int,
-	step JourneyStep,
-	arrival int,
+func (p *Planner) relaxPath(
+	step PathStep,
+	cost int,
 	distances []int,
-	previous []JourneyStep,
+	previous []PathStep,
 	hasPrevious []bool,
 	queue *priorityQueue,
 ) {
-	if arrival >= distances[next] {
+	if cost >= distances[step.To] {
 		return
 	}
-	distances[next] = arrival
-	previous[next] = step
-	hasPrevious[next] = true
-	heap.Push(queue, &queueItem{Node: next, Time: arrival})
+	distances[step.To] = cost
+	previous[step.To] = step
+	hasPrevious[step.To] = true
+	heap.Push(queue, &queueItem{Node: step.To, Cost: cost})
 }
 
-func (p *Planner) rideOptions(node int) []rideOption {
-	location := p.Locations[node]
-	line := p.Lines[location.LineIndex]
-	station := line.Stations[location.StationIndex]
-	var options []rideOption
-
-	for _, schedule := range station.Schedules {
-		direction := lineDirection(line, location.StationIndex, schedule.Direction)
-		if direction == 0 {
-			continue
+func (p *Planner) buildTimetablePath(steps []PathStep, notBefore int) (schedulePath, error) {
+	path := schedulePath{}
+	for index := 0; index < len(steps); {
+		step := steps[index]
+		if len(path.Stations) == 0 {
+			path.Stations = append(path.Stations, p.stationTitle(step.From))
 		}
-		for target := location.StationIndex + direction; target >= 0 && target < len(line.Stations); target += direction {
-			options = append(options, rideOption{
-				To:        nodeFor(p, location.LineIndex, target),
-				LineIndex: location.LineIndex,
-				FromIndex: location.StationIndex,
-				ToIndex:   target,
-				Direction: direction,
-				Schedule:  schedule,
-			})
-		}
-	}
-	return options
-}
-
-func (p *Planner) printRoute(
-	output io.Writer,
-	steps []JourneyStep,
-	start int,
-	destination int,
-	startMinute int,
-	mode TravelMode,
-) {
-	if mode == ArriveAtStation {
-		fmt.Fprintf(output, "\nВы будете на начальной станции к %s.\n", formatMinute(startMinute))
-	} else {
-		fmt.Fprintf(output, "\nИщем отправление не раньше %s.\n", formatMinute(startMinute))
-	}
-	fmt.Fprintf(output, "Расчётное время: %d мин между соседними станциями, %d мин на пересадку; стоянки поездов не учитываются.\n",
-		minutesBetweenStations, minutesForTransfer)
-
-	visits, hasLastTrain := p.buildVisits(steps, start, startMinute, mode)
-
-	if len(steps) > 0 && steps[0].Kind == rideStep && steps[0].From == start &&
-		steps[0].StartMinute > startMinute {
-		if mode == ArriveAtStation {
-			fmt.Fprintf(output, "После вашего прибытия ближайший поезд по маршруту отправится в %s.\n",
-				formatDeparture(steps[0].Train))
-		} else {
-			fmt.Fprintf(output, "В заданное время поезд не отправляется; ближайший по маршруту отправится в %s.\n",
-				formatDeparture(steps[0].Train))
-		}
-	}
-
-	fmt.Fprintln(output, "\nМаршрут:")
-	for _, visit := range visits {
-		location := p.Locations[visit.Node]
-		station := p.Lines[location.LineIndex].Stations[location.StationIndex]
-		fmt.Fprintf(output, "%s — ", station.Title)
-		if visit.HasArrival {
-			if visit.ArrivalEstimated {
-				fmt.Fprintf(output, "прибытие ~%s", formatMinute(visit.Arrival))
-			} else {
-				fmt.Fprintf(output, "прибытие %s", formatMinute(visit.Arrival))
-			}
-		}
-		if visit.HasDeparture {
-			if visit.HasArrival {
-				fmt.Fprint(output, "; ")
-			}
-			switch {
-			case visit.DepartureByWalk:
-				fmt.Fprintf(output, "начало пересадки %s", formatMinute(visit.Departure))
-			case visit.DepartureEstimate:
-				fmt.Fprintf(output, "отправление ~%s (оценка)", formatMinute(visit.Departure))
-			default:
-				fmt.Fprintf(output, "отправление поезда %s", formatDeparture(visit.Train))
-				if visit.HasArrival && visit.Departure > visit.Arrival {
-					fmt.Fprintf(output, " (ожидание %d мин)", visit.Departure-visit.Arrival)
-				}
-			}
-		}
-		fmt.Fprintln(output)
-	}
-	for _, step := range steps {
 		if step.Kind == transferStep {
-			fmt.Fprintf(output, "Пересадка: %s → %s (~%d мин, %s–%s).\n",
-				p.stationTitle(step.From), p.stationTitle(step.To), minutesForTransfer,
-				formatMinute(step.StartMinute), formatMinute(step.EndMinute))
-		}
-	}
-	if last := visits[len(visits)-1]; last.Node == destination && last.HasArrival {
-		fmt.Fprintf(output, "\nОжидаемое прибытие: ~%s.\n", formatMinute(last.Arrival))
-	}
-	if hasLastTrain {
-		fmt.Fprintln(output, "* — последний поезд; входы на станции закрываются в 22:00, приходите заранее.")
-	}
-}
-
-func (p *Planner) buildVisits(steps []JourneyStep, start, startMinute int, mode TravelMode) ([]stationVisit, bool) {
-	visits := []stationVisit{{Node: start}}
-	if mode == ArriveAtStation {
-		visits[0].Arrival = startMinute
-		visits[0].HasArrival = true
-	}
-	hasLastTrain := false
-	for _, step := range steps {
-		current := &visits[len(visits)-1]
-		if step.Kind == transferStep {
-			current.Departure = step.StartMinute
-			current.HasDeparture = true
-			current.DepartureByWalk = true
-			visits = append(visits, stationVisit{
-				Node:             step.To,
-				Arrival:          step.EndMinute,
-				HasArrival:       true,
-				ArrivalEstimated: true,
+			path.Transfers = append(path.Transfers, scheduleTransfer{
+				From: p.stationTitle(step.From),
+				To:   p.stationTitle(step.To),
 			})
+			path.Stations = append(path.Stations, p.stationTitle(step.To))
+			index++
 			continue
 		}
 
-		current.Departure = step.StartMinute
-		current.HasDeparture = true
-		current.DepartureEstimate = false
-		current.DepartureByWalk = false
-		current.Train = step.Train
-		if step.Train.LastTrain {
-			hasLastTrain = true
+		from := p.Locations[step.From]
+		line := p.Lines[step.LineIndex]
+		leg := scheduleLeg{
+			From:     p.stationTitle(step.From),
+			Stations: []string{p.stationTitle(step.From)},
 		}
-		for stationIndex := step.FromIndex + step.Direction; ; stationIndex += step.Direction {
-			node := nodeFor(p, step.LineIndex, stationIndex)
-			arrival := step.StartMinute + abs(stationIndex-step.FromIndex)*minutesBetweenStations
-			visit := stationVisit{
-				Node:             node,
-				Arrival:          arrival,
-				HasArrival:       true,
-				ArrivalEstimated: true,
-			}
-			if stationIndex != step.ToIndex {
-				visit.Departure = arrival
-				visit.HasDeparture = true
-				visit.DepartureEstimate = true
-			}
-			visits = append(visits, visit)
-			if stationIndex == step.ToIndex {
+		for index < len(steps) && steps[index].Kind == rideStep &&
+			steps[index].LineIndex == step.LineIndex && steps[index].Direction == step.Direction {
+			leg.To = p.stationTitle(steps[index].To)
+			leg.Stations = append(leg.Stations, leg.To)
+			path.Stations = append(path.Stations, leg.To)
+			index++
+		}
+
+		station := line.Stations[from.StationIndex]
+		var matchingSchedule *Schedule
+		for scheduleIndex := range station.Schedules {
+			schedule := &station.Schedules[scheduleIndex]
+			if lineDirection(line, from.StationIndex, schedule.Direction) == step.Direction {
+				matchingSchedule = schedule
 				break
 			}
 		}
+		if matchingSchedule == nil {
+			return schedulePath{}, fmt.Errorf("в расписании станции %q нет отправлений в нужном направлении", station.Title)
+		}
+		leg.Direction = matchingSchedule.Direction
+		for _, departure := range matchingSchedule.Departures {
+			if departure.Minute < notBefore {
+				continue
+			}
+			leg.Departures = append(leg.Departures, formatDeparture(departure))
+			if len(leg.Departures) == scheduledDeparturesToShow {
+				break
+			}
+		}
+		path.Legs = append(path.Legs, leg)
 	}
-	return visits, hasLastTrain
+	return path, nil
+}
+
+func (p *Planner) printTimetablePath(output io.Writer, path schedulePath) {
+	fmt.Fprintln(output, "\nПуть выбран по минимальному числу пересадок, затем по числу станций.")
+	fmt.Fprintf(output, "Станции: %s\n", strings.Join(path.Stations, " → "))
+	for _, leg := range path.Legs {
+		fmt.Fprintf(output, "\nУчасток: %s → %s\nНаправление: %s\n", leg.From, leg.To, leg.Direction)
+		if len(leg.Departures) == 0 {
+			fmt.Fprintln(output, "В расписании нет отправлений после выбранного времени.")
+			continue
+		}
+		fmt.Fprintf(output, "Ближайшие отправления из расписания: %s\n", strings.Join(leg.Departures, ", "))
+	}
+	for _, transfer := range path.Transfers {
+		fmt.Fprintf(output, "\nПересадка по схеме: %s → %s (время пересадки не рассчитывается).\n",
+			transfer.From, transfer.To)
+	}
+	fmt.Fprintln(output, "\nВремя прибытия и успеваемость пересадок не рассчитываются: этих данных нет в расписании.")
 }
 
 func (p *Planner) stationTitle(node int) string {
@@ -506,15 +368,6 @@ func lineDirection(line Line, stationIndex int, heading string) int {
 
 func stationName(title string) string {
 	return strings.TrimSpace(strings.TrimPrefix(title, "Станція "))
-}
-
-func nextDeparture(departures []Departure, notBefore int) (Departure, bool) {
-	for _, departure := range departures {
-		if departure.Minute >= notBefore {
-			return departure, true
-		}
-	}
-	return Departure{}, false
 }
 
 func readChoice(scanner *bufio.Scanner, output io.Writer, prompt string, max int) (int, error) {
@@ -602,11 +455,4 @@ func nodeFor(planner *Planner, lineIndex, stationIndex int) int {
 		}
 	}
 	return -1
-}
-
-func abs(value int) int {
-	if value < 0 {
-		return -value
-	}
-	return value
 }
