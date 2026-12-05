@@ -42,7 +42,10 @@
         <div class="time-grid">
           <div class="field">
             <label id="time-label" for="time">Выехать не раньше</label>
-            <input id="time" type="time" required>
+            <div class="time-control">
+              <input id="time" type="time" required>
+              <button id="setCurrentTime" class="now-button" type="button">Сейчас</button>
+            </div>
           </div>
           <div class="field">
             <label for="transferMinutes">Мой запас на пересадку (минут)</label>

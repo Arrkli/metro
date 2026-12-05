@@ -183,6 +183,7 @@ func TestWebRouteSupportsDepartAndArriveModes(t *testing.T) {
 		t.Fatalf("GET / status = %d, want 200", getResponse.Code)
 	}
 	if !strings.Contains(getResponse.Body.String(), `id="time" name="time" type="time"`) ||
+		!strings.Contains(getResponse.Body.String(), `id="setCurrentTime"`) ||
 		!strings.Contains(getResponse.Body.String(), `id="transferMinutes" name="transferMinutes" type="number" min="0" max="60" value="2"`) ||
 		!strings.Contains(getResponse.Body.String(), `id="advanceMinutes" name="advanceMinutes" type="number" min="0" max="360" value="0"`) ||
 		!strings.Contains(getResponse.Body.String(), `name="mode" value="depart" checked`) ||

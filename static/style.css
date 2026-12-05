@@ -30,6 +30,15 @@ h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.3rem); }
 .field { min-width: 0; }
 label { display: block; margin-bottom: 7px; font-weight: 650; }
 
+.time-control { display: flex; gap: 8px; }
+.time-control input { flex: 1; min-width: 0; }
+.now-button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  margin-top: 0;
+  padding: 9px 12px;
+}
+
 select, input[type="time"], input[type="number"] {
   width: 100%;
   min-height: 44px;

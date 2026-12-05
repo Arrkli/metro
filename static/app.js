@@ -402,9 +402,21 @@ document.querySelectorAll('input[name="mode"]').forEach((input) => {
     document.getElementById("time-label").textContent = input.value === "arrive"
       ? "Прибыть не позже"
       : "Выехать не раньше";
+    document.getElementById("setCurrentTime").hidden = arriving;
     if (input.checked) arrivalBufferField.hidden = !arriving;
   });
 });
+
+function setCurrentTime() {
+  document.getElementById("time").value = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Kyiv",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date());
+}
+
+document.getElementById("setCurrentTime").addEventListener("click", setCurrentTime);
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -462,12 +474,7 @@ async function initialize() {
     for (const select of [startBranch, startStation, destinationBranch, destinationStation]) {
       select.disabled = false;
     }
-    document.getElementById("time").value = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Europe/Kyiv",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).format(new Date());
+    setCurrentTime();
     submitButton.disabled = false;
     statusMessage.textContent = "Расписание загружено.";
   } catch (error) {

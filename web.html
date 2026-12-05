@@ -38,6 +38,14 @@
     }
     .field { min-width: 0; }
     .time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .time-control { display: flex; gap: 8px; }
+    .time-control input { flex: 1; min-width: 0; }
+    .time-control .now-button {
+      flex: 0 0 auto;
+      min-height: 44px;
+      margin-top: 0;
+      padding: 9px 12px;
+    }
     .mode { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 20px 0; }
     .mode label { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
     .mode input { accent-color: #1457c5; }
@@ -122,7 +130,10 @@
       <div class="time-grid">
         <div class="field">
           <label id="time-label" for="time">{{if eq .Form.Mode "arrive"}}Прибыть не позже{{else}}Выехать не раньше{{end}}</label>
-          <input id="time" name="time" type="time" value="{{.Form.Time}}" required>
+          <div class="time-control">
+            <input id="time" name="time" type="time" value="{{.Form.Time}}" required>
+            <button id="setCurrentTime" class="now-button" type="button" {{if eq .Form.Mode "arrive"}}hidden{{end}}>Сейчас</button>
+          </div>
         </div>
         <div class="field">
           <label for="transferMinutes">Мой запас на пересадку (минут)</label>
@@ -214,6 +225,15 @@
   function configureTimeMode() {
     const timeLabel = document.getElementById("time-label");
     const arrivalBufferField = document.getElementById("arrivalBufferField");
+    const setCurrentTimeButton = document.getElementById("setCurrentTime");
+    const setCurrentTime = () => {
+      document.getElementById("time").value = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Kyiv",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date());
+    };
     const update = () => {
       const selected = document.querySelector('input[name="mode"]:checked');
       const arriving = selected && selected.value === "arrive";
@@ -221,10 +241,12 @@
         ? "Прибыть не позже"
         : "Выехать не раньше";
       arrivalBufferField.hidden = !arriving;
+      setCurrentTimeButton.hidden = arriving;
     };
     document.querySelectorAll('input[name="mode"]').forEach((input) => {
       input.addEventListener("change", update);
     });
+    setCurrentTimeButton.addEventListener("click", setCurrentTime);
     update();
   }
 
