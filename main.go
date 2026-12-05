@@ -84,7 +84,7 @@ func loadNetwork(client *http.Client, scheduleURL string) ([]Line, error) {
 			return nil, err
 		}
 
-		metroLine := Line{Title: line.Title}
+		metroLine := Line{Title: cleanDisplayTitle(line.Title)}
 		for _, stationURL := range stationURLs {
 			station, err := fetchPage(client, stationURL.String())
 			if err != nil {
@@ -95,7 +95,7 @@ func loadNetwork(client *http.Client, scheduleURL string) ([]Line, error) {
 				return nil, fmt.Errorf("на странице станции %q не найдена таблица расписания", station.Title)
 			}
 			metroLine.Stations = append(metroLine.Stations, Station{
-				Title:        station.Title,
+				Title:        cleanDisplayTitle(station.Title),
 				PagePath:     station.PageURL.Path,
 				Schedules:    schedules,
 				TransferPath: transferPaths(station),
@@ -357,4 +357,20 @@ func textContent(node *html.Node) string {
 	}
 	visit(node)
 	return strings.Join(strings.Fields(text.String()), " ")
+}
+
+func cleanDisplayTitle(title string) string {
+	title = strings.TrimSpace(title)
+	lower := strings.ToLower(title)
+	for _, suffix := range []string{
+		"(вихідні дні)",
+		"(вихідні)",
+		"(выходные дни)",
+		"(выходные)",
+	} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimSpace(title[:len(title)-len(suffix)])
+		}
+	}
+	return title
 }

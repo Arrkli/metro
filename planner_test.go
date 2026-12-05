@@ -171,6 +171,21 @@ func TestParseTableReadsMinutesAndLastTrainMarker(t *testing.T) {
 	}
 }
 
+func TestCleanDisplayTitleRemovesWeekendSuffix(t *testing.T) {
+	for _, test := range []struct {
+		title string
+		want  string
+	}{
+		{"Холодногірсько-заводська лінія (вихідні дні)", "Холодногірсько-заводська лінія"},
+		{"Станція «Холодна гора» (вихідні)", "Станція «Холодна гора»"},
+		{"Станція без приписки", "Станція без приписки"},
+	} {
+		if got := cleanDisplayTitle(test.title); got != test.want {
+			t.Errorf("cleanDisplayTitle(%q) = %q, want %q", test.title, got, test.want)
+		}
+	}
+}
+
 func TestWebRouteSupportsDepartAndArriveModes(t *testing.T) {
 	handler, err := newWebHandler(timetableTestPlanner())
 	if err != nil {

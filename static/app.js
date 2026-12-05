@@ -21,6 +21,12 @@ function stationName(title) {
   return title.replace(/^Станція\s+/, "").trim();
 }
 
+function cleanDisplayTitle(title) {
+  return String(title)
+    .replace(/\s*\((?:вихідні(?:\s+дні)?|выходные(?:\s+дни)?)\)\s*$/i, "")
+    .trim();
+}
+
 function normalizePath(path) {
   return path.replace(/\/+$/, "");
 }
@@ -46,7 +52,9 @@ function createNetwork(lines) {
     if (!line.title || !Array.isArray(line.stations)) {
       throw new Error("Файл расписания имеет неверный формат.");
     }
+    line.title = cleanDisplayTitle(line.title);
     line.stations.forEach((station, stationIndex) => {
+      station.title = cleanDisplayTitle(station.title);
       const node = nodes.length;
       nodes.push({ lineIndex, stationIndex, station });
       pathToNode.set(normalizePath(station.pagePath), node);
@@ -70,7 +78,7 @@ function addBranchOptions(select, lines) {
   lines.forEach((line, index) => {
     const option = document.createElement("option");
     option.value = String(index);
-    option.textContent = line.title;
+    option.textContent = cleanDisplayTitle(line.title);
     select.append(option);
   });
 }
@@ -81,7 +89,7 @@ function addStationOptions(select, lines) {
       const option = document.createElement("option");
       option.value = `${lineIndex}:${stationIndex}`;
       option.dataset.line = String(lineIndex);
-      option.textContent = station.title;
+      option.textContent = cleanDisplayTitle(station.title);
       select.append(option);
     });
   });
