@@ -227,12 +227,17 @@
     const arrivalBufferField = document.getElementById("arrivalBufferField");
     const setCurrentTimeButton = document.getElementById("setCurrentTime");
     const setCurrentTime = () => {
-      document.getElementById("time").value = new Intl.DateTimeFormat("en-GB", {
+      const parts = new Intl.DateTimeFormat("en-GB", {
         timeZone: "Europe/Kyiv",
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
-      }).format(new Date());
+      }).formatToParts(new Date());
+      const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      const timeInput = document.getElementById("time");
+      timeInput.value = `${values.hour}:${values.minute}`;
+      timeInput.dispatchEvent(new Event("input", { bubbles: true }));
+      timeInput.dispatchEvent(new Event("change", { bubbles: true }));
     };
     const update = () => {
       const selected = document.querySelector('input[name="mode"]:checked');
